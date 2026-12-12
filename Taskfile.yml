@@ -3,6 +3,12 @@ version: '3'
 env:
   PYTHONPATH: .
 
+vars:
+  # PyInstaller is in the optional `dev` extra; --extra dev installs it.
+  BUNDLE: uv run --extra dev bundle-app
+  NOTARY_PROFILE: KarabinerKeyboard
+  TEAM_ID: GD76CFHAZT
+
 tasks:
   run:
     cmds:
@@ -10,29 +16,73 @@ tasks:
   test:
     cmds:
       - pytest
-  
-  # Build for current architecture (native)
+
+  # Test builds: version unchanged, ad-hoc signed, not notarized.
+  # Output goes to dist/<arch>/KarabinerKeyboard.app.
+
   build:
-    desc: Build for current architecture
+    desc: Test build for this Mac's architecture
     cmds:
-      - uv run bundle-app
+      - '{{.BUNDLE}} build'
 
-  # Build for Intel Macs (x86_64)
   build-intel:
-    desc: Build for Intel Macs (x86_64)
+    desc: Test build for Intel Macs (x86_64)
     cmds:
-      - uv run bundle-app --arch x86_64
+      - '{{.BUNDLE}} build --arch x86_64'
 
-  # Build for Apple Silicon (arm64)  
-  build-arm:
-    desc: Build for Apple Silicon Macs (arm64)
+  smoke:
+    desc: Launch this Mac's test build offline and check it starts
     cmds:
-      - uv run bundle-app --arch arm64
+      - '{{.BUNDLE}} smoke'
 
-  # Build for both architectures
-  build-all:
-    desc: Build for both Intel and Apple Silicon
+  smoke-intel:
+    desc: Launch the Intel test build under Rosetta and check it starts
     cmds:
-      - uv run bundle-app --arch arm64
-      - uv run bundle-app --arch x86_64 --skip-version-bump
+      - '{{.BUNDLE}} smoke --arch x86_64'
 
+  # Distribution
+
+  notarize:
+    desc: Sign, notarize, staple and zip the apps already in dist/
+    cmds:
+      - '{{.BUNDLE}} notarize'
+
+  release:
+    desc: Bump version, build both archs, notarize, zip (reverts on failure)
+    summary: |
+      Needs a clean working tree (*.md files excepted), so the zips match
+      a commit. Bumps src/versions/version.py, builds arm64 and x86_64,
+      signs, notarizes and zips them, and records the commit and the zip
+      checksums in dist/release.json for task publish.
+    cmds:
+      - '{{.BUNDLE}} release'
+
+  publish:
+    desc: Upload the release zips to a new GitHub release
+    summary: |
+      Run after task release, once src/versions/version.py is committed
+      and pushed to main. Checks HEAD against dist/release.json (same
+      commit plus the version bump), the tag and both zips (checksum,
+      version, arch, signature, notarization), opens $EDITOR on release notes
+      prefilled with the commit subjects since the last release, then
+      creates the release with gh. Installed apps offer it as an update.
+    interactive: true
+    cmds:
+      - '{{.BUNDLE}} publish'
+
+  setup-notary:
+    desc: Save notarization credentials in the keychain (once per Mac)
+    summary: |
+      Usage: task setup-notary APPLE_ID=you@example.com
+
+      Stores your Apple ID and an app-specific password in the keychain
+      as notarytool profile "{{.NOTARY_PROFILE}}", which task notarize
+      and task release use. notarytool prompts for the password. Make
+      one at https://account.apple.com under Sign-In and Security.
+    interactive: true
+    requires:
+      vars: [APPLE_ID]
+    cmds:
+      - >-
+        xcrun notarytool store-credentials "{{.NOTARY_PROFILE}}"
+        --apple-id "{{.APPLE_ID}}" --team-id "{{.TEAM_ID}}"

@@ -56,18 +56,53 @@ uv sync
 uv run python src/main.py
 ```
 
-### Building for distribution
+### Building the app
+Builds need [Task](https://taskfile.dev) (`brew install go-task`). Each task
+installs PyInstaller and the other build dependencies through uv as needed.
+
 ```bash
-uv sync --all-extras  # Installs dev dependencies including pyinstaller
-uv run bundle-app
+task build          # test build for this Mac -> dist/<arch>/KarabinerKeyboard.app
+task build-intel    # test build for Intel Macs (x86_64), works on Apple Silicon
+task smoke          # launch the test build offline and check that it starts
+task smoke-intel    # the same for the Intel build, under Rosetta
 ```
 
-The app will be built to `dist/KarabinerKeyboard.app` and can be run locally.
+Test builds keep the version number in `src/versions/version.py` as it is,
+and are ad-hoc signed and not notarized, so they are for running on your own
+Mac. The Intel build uses a separate `.venv-x86_64` with an x86_64 Python that
+uv downloads the first time; on Apple Silicon it needs Rosetta 2.
 
-**For public distribution (optional):** To notarize the app for macOS Gatekeeper, create a `.env` file in the project root with your Apple Developer credentials:
+### Releasing (maintainers)
+Releases are signed with a Developer ID certificate and notarized by Apple.
+Save the notarization credentials in your keychain once per Mac (notarytool
+asks for an [app-specific password](https://support.apple.com/102654)):
+```bash
+task setup-notary APPLE_ID=your-apple-id@example.com
 ```
-APPLE_ID=your-apple-id@example.com
-APPLE_TEAM_ID=your-team-id
-KK_APP_SPECIFIC_PASSWORD=your-app-specific-password
+
+Then:
+```bash
+task release        # bump version, build arm64 + x86_64, sign, notarize, zip
+git commit -m "Release x.y.z" src/versions/version.py && git push
+task publish        # create the GitHub release and upload the zips
+task notarize       # or: sign, notarize and zip test builds already in dist/
 ```
+
+`task release` only runs on a clean working tree (`*.md` files excepted;
+`git stash --include-untracked` anything else), so the zips match a commit. It
+puts the old version number back if any step fails. It leaves
+`KarabinerKeyboard-arm.zip` and `KarabinerKeyboard-intel.zip` in the repository
+root (the in-app updater downloads those names) and records the commit and the
+zips' checksums in `dist/release.json`.
+
+`task publish` needs the [GitHub CLI](https://cli.github.com) (`gh auth login`).
+It refuses to run unless HEAD is that commit plus the version bump (and `*.md`
+changes), is pushed to `main`, and the zips are the recorded ones and unpack to
+a signed, notarized app of that version. It then opens `$EDITOR` on the
+release notes (prefilled with the commit subjects since the last release), asks
+for confirmation and creates the release, tagged with the bare version number
+(e.g. `0.1.12`) and marked Latest. To use a
+different certificate or keychain profile, set `KK_SIGN_IDENTITY` and
+`KK_NOTARY_PROFILE` (plus `TEAM_ID=` and `NOTARY_PROFILE=` for
+`task setup-notary`).
 

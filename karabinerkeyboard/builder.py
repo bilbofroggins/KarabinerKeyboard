@@ -1,279 +1,461 @@
+"""Build, smoke-test, sign and notarize the KarabinerKeyboard macOS app.
+
+Entry point `bundle-app` (pyproject.toml), normally run through the Taskfile:
+
+    task build          test build for this Mac's arch -> dist/<arch>/KarabinerKeyboard.app
+    task build-intel    test build for Intel (x86_64)
+    task smoke          launch this Mac's test build offline and check it starts
+    task smoke-intel    the same for the Intel build, under Rosetta
+    task notarize       sign, notarize, staple and zip what is already in dist/
+    task release        bump the version, build both archs, notarize and zip them
+    task publish        upload the release zips to a new GitHub release (after pushing)
+
+Test builds never change the version number and are only ad-hoc signed.
+`release` restores the old version number if any step fails.
+
+Run from the repository root (the Taskfile does this).
+"""
 import argparse
 import os
 import platform
+import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
-from karabinerkeyboard.notarization import notarize_app
+from karabinerkeyboard import notarization, publish
+from karabinerkeyboard.util import (
+    VERSION_ASSIGNMENT,
+    BuildError,
+    macho_archs,
+    macho_files,
+    min_macos,
+    run,
+    version_in,
+    version_tuple,
+)
 
+APP_NAME = 'KarabinerKeyboard'
+SPEC_FILE = Path('KarabinerKeyboard.spec')
+VERSION_FILE = Path('src/versions/version.py')
+UPDATES_FILE = Path('src/versions/updates.py')  # holds the repo the app updates from
+RELEASE_RECORD = Path('dist/release.json')  # what task release built, for task publish
+RELEASE_BRANCH = 'main'
+ARCHES = ('arm64', 'x86_64')
+# Release zip names; the in-app updater downloads KarabinerKeyboard-<suffix>.zip.
+ZIP_SUFFIX = {'arm64': 'arm', 'x86_64': 'intel'}
 
-def modify_bundle_spec(spec_file, icon_path, bundle_id):
-    with open(spec_file, 'r') as file:
-        content = file.read()
+DEFAULT_SIGN_IDENTITY = 'Developer ID Application: Patrick Cunniff (GD76CFHAZT)'
+DEFAULT_NOTARY_PROFILE = 'KarabinerKeyboard'
 
-    # Regular expression pattern to match the BUNDLE section
-    pattern = r"(app\s*=\s*BUNDLE\([^)]*name\s*=\s*['\"]KarabinerKeyboard.app['\"][^)]*\))"
-
-    # Replacement string with the new icon and bundle_identifier
-    replacement = f"app = BUNDLE(\n    coll,\n    name='KarabinerKeyboard.app',\n    icon='{icon_path}',\n    bundle_identifier='{bundle_id}'\n)"
-
-    # Replace the matched text with the new BUNDLE section
-    modified_content1 = re.sub(pattern, replacement, content, flags=re.DOTALL)
-
-
-    # Check if 'datas' exists in Analysis
-    additional_data = "('resources/*', 'resources')"
-    datas_pattern = re.compile(r'(datas=\[.*?\])', re.DOTALL)
-    datas_match = datas_pattern.search(modified_content1)
-
-    modified_content = modified_content1  # Default to no changes
-    
-    if datas_match:
-        # If 'datas' exists, append the additional_data if not already present
-        datas_content = datas_match.group(1)
-        if additional_data not in datas_content:
-            new_datas_content = datas_content[:-1] + ", " + additional_data + "]"
-            modified_content = modified_content1.replace(datas_content, new_datas_content)
-    else:
-        # If 'datas' does not exist, insert it after the first parenthesis of 'Analysis'
-        analysis_pattern = re.compile(r'(Analysis\([^\)]*)', re.DOTALL)
-        modified_content = analysis_pattern.sub(r'\1, datas=[' + additional_data + ']',
-                                                modified_content1)
-
-    with open(spec_file, 'w') as file:
-        file.write(modified_content)
-
-def update_version_number():
-    filename = 'src/versions/version.py'
-
-    with open(filename, 'r') as file:
-        lines = file.readlines()
-        for i, line in enumerate(lines):
-            if line.startswith('__version__'):
-                version_line_index = i
-                version_string = line.split('=')[1].strip().strip("'").strip('"')
-                break
-
-    version_parts = version_string.split('.')
-    version_parts[-1] = str(
-        int(version_parts[-1]) + 1)
-    updated_version_string = '.'.join(version_parts)
-
-    updated_version_line = f"__version__ = '{updated_version_string}'\n"
-
-    lines[version_line_index] = updated_version_line
-    with open(filename, 'w') as file:
-        file.writelines(lines)
-
-    print(f"Version updated to: {updated_version_string}")
-
-def load_env_variables_from_file(env_file_path):
-    try:
-        with open(env_file_path, 'r') as file:
-            for line in file:
-                line = line.strip()
-                if line and not line.startswith('#'):
-                    key, value = line.split('=', 1)
-                    os.environ[key.strip()] = value.strip()
-    except FileNotFoundError:
-        print(f"Error: The file {env_file_path} was not found.")
-    except Exception as e:
-        print(f"An error occurred while reading {env_file_path}: {e}")
+# Lets the app run normally but blocks outbound network traffic, so a smoke
+# test sends no analytics and does not hit the GitHub update check.
+SANDBOX_NO_NETWORK = '(version 1)(allow default)(deny network-outbound (remote ip))'
+SMOKE_MARKER = 'Starting main loop'  # logged by src/main.py right before app.run()
 
 
-def get_current_arch():
-    """Get the current machine architecture."""
+# --------------------------------------------------------------------------- version
+
+def read_version() -> str:
+    version = version_in(VERSION_FILE.read_text())
+    if version is None:
+        raise BuildError(f"No __version__ found in {VERSION_FILE}")
+    return version
+
+
+def write_version(version: str) -> None:
+    text = VERSION_ASSIGNMENT.sub(f"__version__ = '{version}'", VERSION_FILE.read_text(),
+                                  count=1)
+    VERSION_FILE.write_text(text)
+
+
+def next_version(version: str) -> str:
+    """'0.1.12' -> '0.1.13'."""
+    parts = version.split('.')
+    if not parts[-1].isdigit():
+        raise BuildError(f"Cannot bump version {version!r}: last part is not a number")
+    parts[-1] = str(int(parts[-1]) + 1)
+    return '.'.join(parts)
+
+
+# ------------------------------------------------------------------- architectures
+
+def host_arch() -> str:
     machine = platform.machine()
-    if machine == 'x86_64':
-        return 'x86_64'
-    elif machine in ('arm64', 'aarch64'):
-        return 'arm64'
-    return machine
+    return 'arm64' if machine in ('arm64', 'aarch64') else machine
 
 
-def setup_arch_venv(target_arch):
-    """
-    Set up a virtual environment for the target architecture.
-    Returns the path to the Python executable in that venv.
-    """
-    current_arch = get_current_arch()
-    
-    # If building for current arch, use the current venv
-    if target_arch == current_arch:
-        return sys.executable
-    
-    # For cross-arch builds, we need a separate venv
-    venv_name = f".venv-{target_arch}"
-    venv_path = os.path.join(os.getcwd(), venv_name)
-    python_path = os.path.join(venv_path, "bin", "python3")
-    
-    if not os.path.exists(venv_path):
-        print(f"\n=== Creating {target_arch} virtual environment ===\n")
-        
-        if target_arch == 'x86_64' and current_arch == 'arm64':
-            # Need to use Rosetta to create x86_64 venv
-            # First check if x86_64 Python is available
-            result = subprocess.run(
-                ["arch", "-x86_64", "python3", "--version"],
-                capture_output=True, text=True
-            )
-            if result.returncode != 0:
-                print("ERROR: Cannot find x86_64 Python.")
-                print("To build for Intel Macs from Apple Silicon, you need to install Python for Intel:")
-                print("")
-                print("  Option 1 - Using pyenv:")
-                print("    arch -x86_64 /bin/bash -c 'pyenv install 3.11'")
-                print("")
-                print("  Option 2 - Using Homebrew under Rosetta:")
-                print("    arch -x86_64 /bin/bash -c 'eval \"$(/usr/local/bin/brew shellenv)\" && brew install python@3.11'")
-                print("")
-                print("  Option 3 - Download Intel Python installer from python.org")
-                print("")
-                sys.exit(1)
-            
-            # Create venv using x86_64 Python
-            subprocess.run(
-                ["arch", "-x86_64", "python3", "-m", "venv", venv_path],
-                check=True
-            )
-        else:
-            # For other cases, just create a regular venv
-            subprocess.run([sys.executable, "-m", "venv", venv_path], check=True)
-        
-        # Install dependencies in the new venv
-        print(f"\n=== Installing dependencies in {target_arch} venv ===\n")
-        pip_cmd = [python_path, "-m", "pip", "install", "-e", ".[dev]"]
-        
-        if target_arch == 'x86_64' and current_arch == 'arm64':
-            subprocess.run(["arch", "-x86_64"] + pip_cmd, check=True)
-        else:
-            subprocess.run(pip_cmd, check=True)
-    
-    return python_path
+def ensure_rosetta() -> None:
+    if subprocess.run(['arch', '-x86_64', '/usr/bin/true'], capture_output=True).returncode:
+        raise BuildError("Rosetta 2 is needed for x86_64 builds: "
+                         "softwareupdate --install-rosetta --agree-to-license")
 
 
-def bundle_app():
-    """Bundle app for current architecture (default behavior)."""
-    parser = argparse.ArgumentParser(description='Build KarabinerKeyboard app')
-    parser.add_argument('--arch', choices=['x86_64', 'arm64', 'current'], 
-                        default='current',
-                        help='Target architecture (x86_64 for Intel, arm64 for Apple Silicon, current for native)')
-    parser.add_argument('--skip-version-bump', action='store_true',
-                        help='Skip incrementing the version number')
-    args = parser.parse_args()
-    
-    target_arch = args.arch
-    if target_arch == 'current':
-        target_arch = get_current_arch()
-    
-    print(f"\n=== Building for architecture: {target_arch} ===\n")
-    
-    # Get the correct Python for this architecture
-    python_exe = setup_arch_venv(target_arch)
-    current_arch = get_current_arch()
-    use_rosetta = (target_arch == 'x86_64' and current_arch == 'arm64')
-    
-    # Remove old build files
+def python_machine(python: Path) -> str | None:
+    """What platform.machine() says inside that interpreter, or None if it will not run."""
     try:
-        shutil.rmtree('build')
-        shutil.rmtree('dist')
-    except OSError:
+        out = subprocess.run([str(python), '-c', 'import platform; print(platform.machine())'],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def python_for(arch: str) -> Path:
+    """Interpreter (with PyInstaller installed) that builds for arch."""
+    if arch == host_arch():
+        return Path(sys.executable)  # the .venv that `uv run --extra dev` set up
+    if arch == 'x86_64' and host_arch() == 'arm64':
+        ensure_rosetta()
+        return sync_cross_venv(arch)
+    raise BuildError(f"Cannot build {arch} on a {host_arch()} Mac")
+
+
+def sync_cross_venv(arch: str) -> Path:
+    """Create or refresh .venv-<arch> from uv.lock, using a uv-managed CPython for arch.
+
+    Runs `uv sync` every time, so the cross-arch environment always matches the
+    lock file. uv downloads the interpreter the first time.
+    """
+    venv = Path(f'.venv-{arch}')
+    python = venv / 'bin' / 'python'
+    if venv.exists() and python_machine(python) != arch:
+        print(f"Removing {venv}: its Python is missing, broken or not {arch}")
+        remove_tree(venv)
+    # Same minor Python version as the main environment.
+    request = f'cpython-{sys.version_info.major}.{sys.version_info.minor}-macos-{arch}'
+    env = {k: v for k, v in os.environ.items() if k != 'VIRTUAL_ENV'}
+    env['UV_PROJECT_ENVIRONMENT'] = str(venv)
+    uv = os.environ.get('UV') or shutil.which('uv') or 'uv'
+    run([uv, 'sync', '--locked', '--extra', 'dev', '--python', request], env=env)
+    if python_machine(python) != arch:
+        raise BuildError(f"{python} is not an {arch} interpreter after `uv sync`")
+    return python
+
+
+# --------------------------------------------------------------------------- build
+
+def remove_tree(path: Path) -> None:
+    """Delete a directory if it exists; BuildError if it cannot be removed."""
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
         pass
+    except OSError as e:
+        raise BuildError(f"Could not remove {path}: {e}") from e
 
-    if not args.skip_version_bump:
-        update_version_number()
 
-    # Build with target architecture
-    pyinstaller_cmd = [
-        python_exe, "-m", "PyInstaller",
-        "src/main.py",
-        "--collect-submodules", "application",
-        "--windowed",
-        "--onedir",
-        "--name", "KarabinerKeyboard",
-        "--add-data", "src/versions/update.sh:Scripts",
-        "--target-arch", target_arch,
-        "-y",  # Overwrite output without confirmation
-    ]
-    
-    if use_rosetta:
-        pyinstaller_cmd = ["arch", "-x86_64"] + pyinstaller_cmd
-    
-    subprocess.run(pyinstaller_cmd)
+def dist_app(arch: str) -> Path:
+    return Path('dist') / arch / f'{APP_NAME}.app'
 
-    spec_file = 'KarabinerKeyboard.spec'
-    icon_path = 'resources/icon.icns'
-    bundle_identifier = 'com.patcunniff.karabinerkeyboard'
-    modify_bundle_spec(spec_file, icon_path, bundle_identifier)
-    
-    # Also update target_arch in the spec file
-    modify_spec_target_arch(spec_file, target_arch)
 
-    # Run PyInstaller with spec file
-    spec_cmd = [python_exe, "-m", "PyInstaller", "-y", spec_file]
-    if use_rosetta:
-        spec_cmd = ["arch", "-x86_64"] + spec_cmd
-    result = subprocess.run(spec_cmd)
-    
-    # App path stays as KarabinerKeyboard.app, only the zip has arch suffix
-    app_path = "dist/KarabinerKeyboard.app"
-    arch_suffix = "intel" if target_arch == "x86_64" else "arm"
-    temp_zip_name = "KarabinerKeyboard-notarize-temp.zip"
-    # Final zip goes in project root for easy access
-    final_zip_name = f"KarabinerKeyboard-{arch_suffix}.zip"
-    
-    # Only proceed with notarization if build was successful and .env exists
-    if result.returncode == 0 and os.path.exists(app_path):
-        print(f"\nBuild completed: {app_path}")
-        
-        if os.path.exists('.env'):
-            print("\n=== Starting notarization process ===")
-            load_env_variables_from_file('.env')
+def build(arch: str) -> Path:
+    """PyInstaller build for one arch, then check the result. Returns the .app path."""
+    if not SPEC_FILE.exists():
+        raise BuildError(f"{SPEC_FILE} not found; run this from the repository root")
+    version = read_version()
+    print(f"\n=== Building {APP_NAME} {version} for {arch} ===\n", flush=True)
+    python = python_for(arch)
 
-            # Read credentials from environment variables
-            apple_id = os.getenv('APPLE_ID')
-            team_id = os.getenv('APPLE_TEAM_ID')
+    dist, work = Path('dist') / arch, Path('build') / arch
+    remove_tree(dist)
+    remove_tree(work)
+    env = {k: v for k, v in os.environ.items() if k != 'VIRTUAL_ENV'}
+    run(['arch', f'-{arch}', python, '-m', 'PyInstaller', '--noconfirm',
+         '--distpath', dist, '--workpath', work, SPEC_FILE, '--', '--arch', arch], env=env)
 
-            if not apple_id or not team_id:
-                print("Warning: APPLE_ID or APPLE_TEAM_ID not found in .env file")
-                print(f"Build completed successfully at: {app_path}")
-            else:
-                # Notarize (uses temp zip, deletes it after)
-                notarize_app(apple_id, team_id, app_path, temp_zip_name)
-                
-                # Create final distribution zip with arch suffix in project root
-                print(f"\n=== Creating distribution zip: {final_zip_name} ===")
-                if os.path.exists(final_zip_name):
-                    os.remove(final_zip_name)
-                subprocess.run(["ditto", "-c", "-k", "--keepParent", app_path, final_zip_name], check=True)
-                print(f"Distribution zip created: {final_zip_name}")
+    app = dist_app(arch)
+    if not app.is_dir():
+        raise BuildError(f"PyInstaller finished but {app} was not created")
+    verify_bundle(app, arch, version)
+    return app
+
+
+def verify_bundle(app: Path, arch: str, version: str) -> None:
+    """Static checks: every binary has the right arch and fits the declared minimum macOS."""
+    info = plistlib.loads((app / 'Contents' / 'Info.plist').read_bytes())
+    declared_min = info.get('LSMinimumSystemVersion', '0')
+    problems = []
+
+    if info.get('CFBundleShortVersionString') != version:
+        problems.append(f"Info.plist version is {info.get('CFBundleShortVersionString')!r}, "
+                        f"expected {version!r}")
+
+    binaries = list(macho_files(app))
+    wrong_arch = [p for p in binaries if arch not in macho_archs(p)]
+    problems += [f"{p.relative_to(app)} has no {arch} code" for p in wrong_arch]
+
+    needs = {p: min_macos(p, arch) for p in binaries if p not in wrong_arch}
+    too_new = {p: v for p, v in needs.items() if v and version_tuple(v) > version_tuple(declared_min)}
+    problems += [f"{p.relative_to(app)} needs macOS {v}, but LSMinimumSystemVersion is "
+                 f"{declared_min} (raise MIN_MACOS in {SPEC_FILE})" for p, v in too_new.items()]
+
+    signature = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
+                               capture_output=True, text=True)
+    if signature.returncode != 0:
+        problems.append(f"code signature does not verify: {signature.stderr.strip()}")
+
+    if problems:
+        raise BuildError(f"{app} failed verification:\n  - " + "\n  - ".join(problems))
+    highest = max((v for v in needs.values() if v), key=version_tuple, default='?')
+    print(f"Verified {app}: version {version}, {len(binaries)} binaries all {arch}, "
+          f"newest macOS requirement {highest} (LSMinimumSystemVersion {declared_min})")
+
+
+# ---------------------------------------------------------------------- smoke test
+
+def smoke_test(arch: str, timeout: float) -> None:
+    """Launch a built app with no network and a throwaway HOME; pass if it reaches the main loop.
+
+    Your real ~/.config is not touched, nothing is sent over the network, and
+    the window is closed again after a few seconds.
+    """
+    app = dist_app(arch)
+    if not app.is_dir():
+        raise BuildError(f"{app} not found; build it first (task build-intel / task build)")
+    if arch == 'x86_64' and host_arch() == 'arm64':
+        ensure_rosetta()
+    exe = app / 'Contents' / 'MacOS' / APP_NAME
+
+    with tempfile.TemporaryDirectory(prefix='kk-smoke-') as home:
+        log = Path(home) / '.config' / 'karabiner_keyboard' / 'app.log'
+        output = Path(home) / 'output.txt'
+        print(f"Launching {app} as {arch} (offline, HOME={home}); a window will open briefly",
+              flush=True)
+        reached, exit_code = _launch_and_watch(exe, arch, home, log, output, timeout)
+        log_text = log.read_text(errors='replace') if log.exists() else ''
+        right_arch = f'Machine architecture: {arch}' in log_text
+
+        if reached and exit_code is None and right_arch:
+            print(f"PASS: {app} started as {arch} and its main loop ran without crashing")
+            return
+        if not reached and exit_code is not None:
+            reason = f"exited with code {exit_code} before reaching its main loop"
+        elif not reached:
+            reason = f"did not reach its main loop within {timeout:.0f}s"
+        elif not right_arch:
+            reason = f"did not run as {arch}"
         else:
-            print("\n=== Skipping notarization (no .env file found) ===")
-            print(f"Build completed successfully at: {app_path}")
-            # Still create the distribution zip in project root
-            print(f"\n=== Creating distribution zip: {final_zip_name} ===")
-            if os.path.exists(final_zip_name):
-                os.remove(final_zip_name)
-            subprocess.run(["ditto", "-c", "-k", "--keepParent", app_path, final_zip_name], check=True)
-            print(f"Distribution zip created: {final_zip_name}")
-            print("Note: App is not notarized. For distribution, create a .env file with Apple credentials and run again.")
-    else:
-        print("Build failed or app not found. Skipping notarization.")
+            reason = f"exited with code {exit_code} right after starting its main loop"
+        tail = '\n'.join(output.read_text(errors='replace').splitlines()[-25:])
+        raise BuildError(f"Smoke test FAILED: the app {reason}.\n"
+                         f"Last output:\n{tail or '(none)'}")
 
 
-def modify_spec_target_arch(spec_file, target_arch):
-    """Update the target_arch in the spec file."""
-    with open(spec_file, 'r') as file:
-        content = file.read()
-    
-    # Update target_arch in EXE section
-    content = re.sub(
-        r'target_arch=None',
-        f"target_arch='{target_arch}'",
-        content
+def _launch_and_watch(exe: Path, arch: str, home: str, log: Path, output: Path,
+                      timeout: float) -> tuple[bool, int | None]:
+    """Start the app, wait for the main-loop marker, then stop it.
+
+    Returns (reached_main_loop, exit_code), where exit_code is None if the app
+    was still running when we stopped it (3 seconds after reaching the loop).
+    """
+    try:
+        with open(output, 'w') as out:
+            proc = subprocess.Popen(
+                ['sandbox-exec', '-p', SANDBOX_NO_NETWORK, 'arch', f'-{arch}', str(exe)],
+                env={**os.environ, 'HOME': home}, stdout=out, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            try:
+                reached = _wait_for_marker(proc, log, timeout)
+                if reached:
+                    time.sleep(3)  # the loop must keep running, not crash right after starting
+                return reached, proc.poll()
+            finally:
+                _stop(proc)
+    except OSError as e:
+        raise BuildError(f"Could not launch {exe}: {e}") from e
+
+
+def _wait_for_marker(proc: subprocess.Popen, log: Path, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and proc.poll() is None:
+        if log.exists() and SMOKE_MARKER in log.read_text(errors='replace'):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+        if proc.poll() is not None:
+            return
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=wait)
+        except subprocess.TimeoutExpired:
+            continue
+
+
+# ---------------------------------------------------------------- sign / notarize
+
+def credentials() -> tuple[str, str]:
+    identity = os.environ.get('KK_SIGN_IDENTITY', DEFAULT_SIGN_IDENTITY)
+    profile = os.environ.get('KK_NOTARY_PROFILE', DEFAULT_NOTARY_PROFILE)
+    notarization.check_signing_identity(identity)
+    notarization.check_notary_profile(profile)
+    return identity, profile
+
+
+def release_zip(arch: str) -> Path:
+    return Path(f'{APP_NAME}-{ZIP_SUFFIX[arch]}.zip')
+
+
+def sign_notarize_zip(app: Path, arch: str, identity: str, profile: str,
+                      staging: Path) -> Path:
+    """Developer ID sign, notarize and staple app, then zip it into staging."""
+    print(f"\n=== Signing and notarizing {app} ===\n", flush=True)
+    notarization.sign_app(app, identity)
+    notarization.notarize_and_staple(app, profile)
+    zip_path = staging / release_zip(arch).name
+    # --norsrc --noextattr: no ._* AppleDouble entries. The in-app updater extracts
+    # with plain `unzip`, which would write them into the bundle and break its seal.
+    run(['ditto', '-c', '-k', '--norsrc', '--noextattr', '--keepParent', app, zip_path])
+    return zip_path
+
+
+def sign_notarize_zip_all(apps: dict[str, Path], identity: str, profile: str) -> list[Path]:
+    """Sign, notarize and zip every app.
+
+    The zips are built in a staging folder and only moved to the repository root
+    once all of them succeeded, so a failure never leaves a partial or
+    mismatched set behind and older zips stay as they were.
+    """
+    try:
+        with tempfile.TemporaryDirectory(prefix='zips-', dir='dist') as staging:
+            staged = {arch: sign_notarize_zip(app, arch, identity, profile, Path(staging))
+                      for arch, app in apps.items()}
+            for arch, path in staged.items():
+                os.replace(path, release_zip(arch))
+    except OSError as e:
+        raise BuildError(f"Could not write the release zips: {e}") from e
+    return [release_zip(arch) for arch in apps]
+
+
+# ------------------------------------------------------------------------ commands
+
+def cmd_build(args: argparse.Namespace) -> None:
+    app = build(args.arch)
+    print(f"\nTest build ready: {app}\n(ad-hoc signed, not notarized, version unchanged)")
+
+
+def cmd_smoke(args: argparse.Namespace) -> None:
+    smoke_test(args.arch, args.timeout)
+
+
+def cmd_notarize(args: argparse.Namespace) -> None:
+    arches = [args.arch] if args.arch else [a for a in ARCHES if dist_app(a).is_dir()]
+    if not arches or not all(dist_app(a).is_dir() for a in arches):
+        raise BuildError("Nothing to notarize in dist/; run task build / task build-intel first")
+    version = read_version()
+    for arch in arches:
+        built = plistlib.loads((dist_app(arch) / 'Contents' / 'Info.plist').read_bytes())
+        built_version = built.get('CFBundleShortVersionString')
+        if built_version != version:
+            # e.g. left over from a failed release: the updater would compare the
+            # wrong number, so rebuild instead of shipping it.
+            raise BuildError(f"{dist_app(arch)} is version {built_version}, but "
+                             f"{VERSION_FILE} says {version}; rebuild it first")
+    identity, profile = credentials()
+    zips = sign_notarize_zip_all({arch: dist_app(arch) for arch in arches}, identity, profile)
+    print("\nNotarized and zipped: " + ", ".join(str(z) for z in zips))
+
+
+def cmd_release(args: argparse.Namespace) -> None:
+    if host_arch() != 'arm64':
+        raise BuildError("release builds arm64 and x86_64, which needs an Apple Silicon Mac")
+    project = release_project()
+    # Both before touching the version number:
+    commit = publish.check_clean_tree()
+    identity, profile = credentials()
+    project.record.unlink(missing_ok=True)
+
+    old = read_version()
+    new = next_version(old)
+    # Closing the terminal (SIGHUP) or `kill` (SIGTERM) should roll back too, not
+    # only Ctrl-C, so turn them into KeyboardInterrupt while the version is bumped.
+    previous = {sig: signal.signal(sig, _interrupt) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        write_version(new)
+        print(f"Version {old} -> {new}")
+        apps = {arch: build(arch) for arch in ARCHES}
+        zips = sign_notarize_zip_all(apps, identity, profile)
+        publish.write_record(project, new, commit)
+    except BaseException:
+        write_version(old)
+        print(f"\nRelease failed; {VERSION_FILE} restored to {old}", file=sys.stderr)
+        raise
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    print(f"\nRelease {new} ready: " + ", ".join(str(z) for z in zips))
+    print(f"Next: git commit -m 'Release {new}' {VERSION_FILE} && git push, "
+          "then task publish")
+
+
+def update_repo() -> str:
+    """The GitHub repo the in-app updater checks, from UPDATES_FILE."""
+    match = re.search(r"^repo = '([\w.-]+/[\w.-]+)'$", UPDATES_FILE.read_text(), re.M)
+    if not match:
+        raise BuildError(f"Could not find `repo = 'owner/name'` in {UPDATES_FILE}")
+    return match.group(1)
+
+
+def release_project() -> publish.Project:
+    return publish.Project(
+        repo=update_repo(), branch=RELEASE_BRANCH, version_file=VERSION_FILE,
+        record=RELEASE_RECORD, zips={arch: release_zip(arch) for arch in ARCHES},
+        legacy_arch='arm64',
     )
-    
-    with open(spec_file, 'w') as file:
-        file.write(content)
+
+
+def cmd_publish(args: argparse.Namespace) -> None:
+    publish.publish(release_project(), read_version())
+
+
+def _interrupt(signum: int, _frame: object) -> None:
+    raise KeyboardInterrupt(f"received {signal.Signals(signum).name}")
+
+
+def bundle_app() -> None:
+    parser = argparse.ArgumentParser(prog='bundle-app', description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command')
+
+    p = sub.add_parser('build', help='test build: no version bump, ad-hoc signed, not notarized')
+    p.add_argument('--arch', choices=ARCHES, default=host_arch())
+    p.set_defaults(func=cmd_build)
+
+    p = sub.add_parser('smoke', help='launch a built app offline and check it reaches its main loop')
+    p.add_argument('--arch', choices=ARCHES, default=host_arch())
+    p.add_argument('--timeout', type=float, default=60, help='seconds to wait (default 60)')
+    p.set_defaults(func=cmd_smoke)
+
+    p = sub.add_parser('notarize', help='sign, notarize, staple and zip apps already in dist/')
+    p.add_argument('--arch', choices=ARCHES, help='default: every arch built in dist/')
+    p.set_defaults(func=cmd_notarize)
+
+    p = sub.add_parser('release', help='bump version, build both archs, notarize and zip')
+    p.set_defaults(func=cmd_release)
+
+    p = sub.add_parser('publish', help='upload the release zips to a new GitHub release')
+    p.set_defaults(func=cmd_publish)
+
+    args = parser.parse_args()
+    if args.command is None:  # plain `bundle-app` = test build for this Mac
+        args = parser.parse_args(['build'])
+    try:
+        args.func(args)
+    except BuildError as e:
+        print(f"\nERROR: {e}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)
