@@ -6,5 +6,6 @@ dist
 .env
 .venv*
 CLAUDE.md
+AGENTS.md
 *.egg-info
 KarabinerKeyboard*.zip

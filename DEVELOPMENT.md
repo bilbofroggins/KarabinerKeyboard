@@ -1,0 +1,302 @@
+# Development Best Practices
+
+This document describes how code is written in the KarabinerKeyboard project. Follow these conventions when adding or modifying code.
+
+## Project Layout
+
+```
+src/
+├── main.py                  # Entry point, logging setup, bootstrap
+├── config.py                # Central config class (colors, sizes, paths)
+├── window.py                # MyApp: raylib window init and game loop
+├── analytics.py             # Telemetry (fire-and-forget)
+├── components/              # Reusable drawing primitives (DrawingHelper, TextInput)
+├── devices/                 # Input controllers (keyboard, mouse)
+├── logic/                   # Core business logic (YAML config, Karabiner merge, events)
+├── panels/                  # Top-level UI shells (ListPanel, ContentPanel, BaseView)
+├── views/                   # Feature views (KeyboardView, EditView, HelpView, etc.)
+│   └── section_types/       # Per-mapping-type editors (keybind, layer, shell, conditional)
+└── versions/                # Version string, update checking, update UI
+karabinerkeyboard/           # Packaging (PyInstaller builder, notarization)
+resources/                   # Fonts, images
+```
+
+**Guiding principle:** Logic lives in `src/logic/`, presentation lives in `src/views/` and `src/panels/`, reusable drawing primitives live in `src/components/`, and input handling lives in `src/devices/`.
+
+## Naming Conventions
+
+| Element         | Convention        | Examples                                          |
+|-----------------|-------------------|---------------------------------------------------|
+| Classes         | `PascalCase`      | `KeyboardView`, `EditView`, `GlobalState`         |
+| Functions       | `snake_case`      | `draw_keyboard`, `load_yaml`, `handle_clicks`     |
+| Variables       | `snake_case`      | `current_key`, `key_positions`, `panel_registry`  |
+| Module files    | `snake_case.py`   | `keyboard_view.py`, `global_state.py`             |
+| Constants       | `UPPER_SNAKE`     | `KARABINER_CONFIG_PATH`, `RULE_DESCRIPTION`       |
+| Config class    | lowercase `config`| Accessed as `config.window_width`                 |
+
+## Imports
+
+Use **absolute imports** from the project root. Group imports in this order with blank lines between groups:
+
+1. Standard library
+2. Third-party (`pyray`, `yaml`, `requests`)
+3. Local (`src.*`)
+
+```python
+import os
+
+import pyray as ray
+
+from src.config import config
+from src.logic.global_state import GlobalState
+from src.panels.base_panel import BaseView
+import src.panels.global_vars as g
+```
+
+`pyray` is always imported as `ray`. The global vars module is always imported as `import src.panels.global_vars as g` (namespace import, not `from` import) so that mutations to module-level lists/dicts are shared.
+
+## Singletons
+
+Singletons use the `__new__` pattern. Instance state is initialized inside the `__new__` method on first creation, not in `__init__`:
+
+```python
+class GlobalState:
+    _instance = None
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+            cls._instance.input_focus = 'keyboard'
+            cls._instance.frame = 0
+        return cls._instance
+```
+
+Singletons are instantiated with a bare call: `GlobalState()`, `YAML_Config()`, `EventBus()`. This returns the existing instance after the first call. No separate `get_instance()` accessor is used.
+
+Current singletons: `GlobalState`, `YAML_Config`, `EventBus`, `BundleIds`.
+
+## UI Lifecycle (BaseView)
+
+All panels and views inherit from `BaseView`. The constructor auto-registers the instance in the global `panel_registry`:
+
+```python
+class BaseView:
+    def __init__(self):
+        g.panel_registry.append(self)
+
+    def update(self):
+        pass
+
+    def draw(self):
+        pass
+```
+
+The game loop in `MyApp.run()` calls `update()` then `draw()` on every registered panel each frame. Override these methods to hook into the loop.
+
+**Registration rule:** Call `super().__init__()` to auto-register. If a view is composed inside another (e.g., `EditView` owns section views), both parent and children register independently and each gets `update()`/`draw()` calls. Composed views that only draw on demand (via explicit `draw_*` calls from their parent) can leave `draw()` as a no-op.
+
+## Shared Mutable State via Lists
+
+To share a value that changes between composed views, wrap it in a single-element list:
+
+```python
+self.layer = [0]
+self.current_key = [None]
+self.keyboard_view = KeyboardView(self.layer, self.current_key)
+self.edit_view = EditView(self.current_key)
+```
+
+Views mutate `self.layer[0]` or `self.current_key[0]` so that all holders of the same list see the change. This avoids needing explicit parent-child callbacks for simple shared values.
+
+## Event Bus
+
+The `EventBus` singleton provides simple pub-sub for cross-view communication:
+
+```python
+# Register (typically in __init__)
+EventBus().register('key_click', self)
+
+# Notify all listeners
+EventBus().notify('key_click')
+```
+
+Listeners must implement a `notify()` method. Event types are plain strings. Use for events that multiple views need to react to (e.g., the selected key changing).
+
+## Message Broadcasting
+
+For lightweight messages that any panel can optionally handle, use `base_message`:
+
+```python
+self.base_message("some_message")
+```
+
+Any panel with a `message_consumer(message)` method will receive the call. This uses duck typing via `hasattr`/`getattr` checks.
+
+## Click Handling
+
+Clicks are **deferred** via `ClickHandler`. During `draw()`, interactive elements push callbacks onto a stack:
+
+```python
+ClickHandler.append(callback, args)
+```
+
+After all drawing completes, `handle_clicks()` pops one callback and fires it if a left-click occurred, then clears the stack. This means:
+
+- The last-drawn interactive element under the mouse wins (LIFO stack).
+- Only one click action fires per frame.
+- Draw order determines click priority.
+
+## Drawing Helper
+
+`DrawingHelper` is a collection of `@staticmethod` methods for common drawing operations: hit-testing, clickable links, buttons, Unicode text rendering, color manipulation. Use it instead of inlining `pyray` draw calls for interactive elements:
+
+```python
+DrawingHelper.clickable_link("Clear Key", row, col, config.font_size, ray.MAROON, self.clear_key, [])
+DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [])
+```
+
+For custom hover/click behavior, use `DrawingHelper.generic_clickable()` with separate draw/hover/click callbacks.
+
+## Input Controllers
+
+`KeyboardController` and `MouseController` use **class-level state** with `@classmethod`/`@staticmethod` methods. They are not instantiated:
+
+```python
+KeyboardController.update()        # called once per frame
+KeyboardController.listen_to_keys() # returns captured key sequence or None
+MouseController.set_hand_mouse(True)
+MouseController.draw()              # resets cursor each frame
+```
+
+## Configuration
+
+`config` is a plain class with class-level attributes (no instances). Access directly:
+
+```python
+from src.config import config
+
+x = config.window_width
+color = config.button_color  # RGBA tuples: (r, g, b, a)
+```
+
+Colors are stored as RGBA tuples instead of `pyray.Color` to avoid importing `pyray` at module load time. The `config` class holds UI constants (sizes, padding, colors) and file paths.
+
+## File I/O
+
+**YAML** (user configuration):
+
+```python
+with open(config.yaml_location, 'r') as file:
+    data = yaml.safe_load(file)
+
+os.makedirs(os.path.dirname(config.yaml_location), exist_ok=True)
+with open(config.yaml_location, 'w') as file:
+    yaml.safe_dump(data, file)
+```
+
+Always `os.makedirs(..., exist_ok=True)` before writing. Always use `yaml.safe_load`/`yaml.safe_dump`.
+
+**JSON** (Karabiner config): `json.load`/`json.dump` with `indent` for readability.
+
+## Caching
+
+`YAML_Config` caches derived lookups in instance dicts (`overrides`, `types`, `simultaneous_overrides`). Cache entries are keyed by `"layer:key"` strings. Caches are invalidated by deleting the relevant key from the cache dict on save:
+
+```python
+if cache_key in self.overrides:
+    del self.overrides[cache_key]
+```
+
+## Error Handling
+
+- **Top-level:** `main.py` wraps the entire app in `try/except Exception` with `logger.error` and traceback, then re-raises.
+- **File operations:** Catch specific exceptions (`FileNotFoundError`, `json.JSONDecodeError`) and provide sensible defaults.
+- **Merge/export errors:** Written to a separate `errors.log` via a dedicated `log_error()` function.
+- **Telemetry/non-critical:** `try/except Exception: pass` to silently swallow failures.
+
+## Logging
+
+Logging is configured once in `main.py` at module level: `DEBUG` level, dual-output to `~/.config/karabiner_keyboard/app.log` and `stdout`. Use `logging.getLogger(__name__)` in modules that need it.
+
+## Global Vars Module
+
+`src/panels/global_vars.py` holds module-level mutable state shared across the UI:
+
+```python
+panel_registry = []
+special_font = []
+unicode_chars = {'⌫', '⇥', '⇪', ...}
+textures = {'trash': None}
+```
+
+Import as `import src.panels.global_vars as g` and access as `g.panel_registry`, `g.special_font`, etc. This pattern ensures all modules share the same mutable objects.
+
+## Section Views Pattern
+
+Per-mapping-type editors (keybind, layer, shell, conditional) follow a consistent interface:
+
+```python
+class SomeSectionView(BaseView):
+    def __init__(self, current_key, reset_current_key_callback):
+        super().__init__()
+        self.current_key = current_key
+        self.reset_current_key_callback = reset_current_key_callback
+
+    def reset_values(self):
+        """Clear section state when switching away or deselecting a key."""
+
+    def set_values(self, current_key):
+        """Load section state from YAML_Config for the given key."""
+
+    def draw_section(self, row, col):
+        """Draw the section's UI starting at (row, col)."""
+
+    def submit(self):
+        """Save the current section state to YAML_Config."""
+```
+
+`EditView` manages which section is active and calls these methods.
+
+## Running the App
+
+```bash
+uv sync
+uv run python src/main.py
+```
+
+Or using the Taskfile:
+
+```bash
+task run
+```
+
+## Building
+
+```bash
+task build          # Test build, this Mac's arch -> dist/<arch>/KarabinerKeyboard.app
+task build-intel    # Test build for Intel (x86_64)
+task smoke          # Launch the test build offline, check it reaches its main loop
+task smoke-intel    # Same for the Intel build, under Rosetta
+task notarize       # Developer ID sign, notarize, staple, zip what is in dist/
+task release        # Bump version, build both archs, notarize, zip
+task publish        # After committing + pushing: GitHub release with both zips
+task setup-notary APPLE_ID=...   # Once per Mac: notarytool keychain profile
+```
+
+Test builds leave `src/versions/version.py` alone and are ad-hoc signed.
+`task release` bumps the version first (the app reads it at runtime for update
+checks, so it must be set before PyInstaller runs) and restores the old number
+if any build, signing or notarization step fails. It refuses to start with
+uncommitted changes other than `*.md` files, and writes `dist/release.json`
+(version, commit, zip SHA-256s). `task publish` (`karabinerkeyboard/publish.py`)
+checks HEAD against that record (same commit plus only the version bump, on
+`origin/main`) and the zips against their checksums before it calls
+`gh release create`.
+
+The build is defined by `KarabinerKeyboard.spec` (checked in; it reads the
+version from `src/versions/version.py` and the target arch from `-- --arch`).
+`karabinerkeyboard/builder.py` runs it, then checks that every binary in the
+bundle has the right arch and does not need a newer macOS than
+`LSMinimumSystemVersion` (`MIN_MACOS` in the spec: 11.0 for arm64, 10.15 for
+x86_64). The x86_64 build runs under Rosetta from `.venv-x86_64`, which is
+synced from `uv.lock` on every build.
