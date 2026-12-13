@@ -86,8 +86,17 @@ def next_version(version: str) -> str:
 # ------------------------------------------------------------------- architectures
 
 def host_arch() -> str:
+    """The Mac's real architecture, even when this Python runs under Rosetta."""
     machine = platform.machine()
+    if machine == 'x86_64' and running_under_rosetta():
+        return 'arm64'
     return 'arm64' if machine in ('arm64', 'aarch64') else machine
+
+
+def running_under_rosetta() -> bool:
+    out = subprocess.run(['sysctl', '-n', 'sysctl.proc_translated'],
+                         capture_output=True, text=True)
+    return out.returncode == 0 and out.stdout.strip() == '1'
 
 
 def ensure_rosetta() -> None:
@@ -109,7 +118,15 @@ def python_machine(python: Path) -> str | None:
 def python_for(arch: str) -> Path:
     """Interpreter (with PyInstaller installed) that builds for arch."""
     if arch == host_arch():
-        return Path(sys.executable)  # the .venv that `uv run --extra dev` set up
+        # The .venv that `uv run --extra dev` set up. uv can build it on an
+        # emulated interpreter if one is installed, which would produce the
+        # wrong app, so check.
+        if python_machine(Path(sys.executable)) != arch:
+            raise BuildError(
+                f"{sys.executable} is not an {arch} Python, so it cannot build for this Mac. "
+                f"Recreate the environment: rm -rf .venv && uv sync --extra dev "
+                f"--python cpython-{sys.version_info.major}.{sys.version_info.minor}-macos-{arch}")
+        return Path(sys.executable)
     if arch == 'x86_64' and host_arch() == 'arm64':
         ensure_rosetta()
         return sync_cross_venv(arch)
@@ -131,6 +148,11 @@ def sync_cross_venv(arch: str) -> Path:
     request = f'cpython-{sys.version_info.major}.{sys.version_info.minor}-macos-{arch}'
     env = {k: v for k, v in os.environ.items() if k != 'VIRTUAL_ENV'}
     env['UV_PROJECT_ENVIRONMENT'] = str(venv)
+    # Keep the foreign-arch interpreter out of uv's shared Python directory
+    # and out of ~/.local/bin. Otherwise uv can pick it (it may be the newest
+    # patch release) for the native .venv here and in every other project.
+    env['UV_PYTHON_INSTALL_DIR'] = str(Path(f'.venv-{arch}-python').resolve())
+    env['UV_PYTHON_INSTALL_BIN'] = '0'
     uv = os.environ.get('UV') or shutil.which('uv') or 'uv'
     run([uv, 'sync', '--locked', '--extra', 'dev', '--python', request], env=env)
     if python_machine(python) != arch:

@@ -1,0 +1,23 @@
+---
+# Apple-style ANSI laptop keyboard. This is the default layout.
+# See LAYOUTS.md for the file format.
+name: Mac (ANSI)
+description: MacBook-style keyboard with a function row and arrow cluster.
+author: KarabinerKeyboard
+
+rows:
+  - [{key: escape, w: 1.5}, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12,
+     null]
+  - [grave_accent_and_tilde, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, hyphen, equal_sign,
+     {key: delete_or_backspace, w: 1.5}]
+  - [{key: tab, w: 1.5}, q, w, e, r, t, y, u, i, o, p, open_bracket,
+     close_bracket, backslash]
+  - [{key: caps_lock, w: 1.75}, a, s, d, f, g, h, j, k, l, semicolon, quote,
+     {key: return_or_enter, w: 1.75}]
+  - [{key: left_shift, w: 2.25}, z, x, c, v, b, n, m, comma, period, slash,
+     {key: right_shift, w: 2.25}]
+  - [fn, left_control, left_alt, {key: left_command, w: 1.25},
+     {key: spacebar, w: 5}, {key: right_command, w: 1.25}, right_alt,
+     {stack: [null, left_arrow]},
+     {stack: [up_arrow, down_arrow]},
+     {stack: [null, right_arrow]}]

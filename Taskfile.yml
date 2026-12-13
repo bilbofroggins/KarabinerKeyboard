@@ -15,7 +15,7 @@ tasks:
       - uv run python3 src/main.py
   test:
     cmds:
-      - pytest
+      - uv run --extra dev pytest
 
   # Test builds: version unchanged, ad-hoc signed, not notarized.
   # Output goes to dist/<arch>/KarabinerKeyboard.app.

@@ -11,7 +11,12 @@ class config:
     list_padding = 10
     small_padding = 5
     kb_config_location = os.path.expanduser('~/.config/karabiner/karabiner.json')
-    yaml_location = os.path.expanduser('~/.config/karabiner_keyboard/default.yaml')
+    app_config_dir = os.path.expanduser('~/.config/karabiner_keyboard')
+    # Pre-multi-keyboard single config file; copied into keyboards/ once.
+    yaml_location = os.path.join(app_config_dir, 'default.yaml')
+    keyboards_dir = os.path.join(app_config_dir, 'keyboards')
+    layouts_dir = os.path.join(app_config_dir, 'layouts')
+    keyboard_state_location = os.path.join(app_config_dir, 'state.yaml')
     
     # Colors as RGBA tuples (matching raylib's color values)
     # This avoids importing pyray at module load time
@@ -32,7 +37,7 @@ class config:
     active_tab_color = (122, 41, 136, 255)
     ask_highlight_color = (180, 151, 186, 255)
     scroll_speed = 4
-    enabled_flag = None
+    enabled_flag: bool | None = None
     
     # Telemetry URL for anonymous analytics (set to None to disable)
     telemetry_url = "https://script.google.com/macros/s/AKfycbwaMq_tnol-HsYO8jShhHbgP50dd5Q6t-xHvS5b0s-Loh74QCiHU7TcAJJ1AkXIC5VjfA/exec"

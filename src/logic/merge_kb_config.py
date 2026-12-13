@@ -1,11 +1,16 @@
 import json
+import logging
 import os
+import subprocess
 import sys
+import tempfile
 import traceback
 from datetime import datetime
 
 from src.config import config
+from src.logic.key_codes import canonical_key_code
 from src.logic.key_mappings import modification_keys
+from src.logic.keyboards import keyboard_manager
 from src.logic.yaml_config import YAML_Config
 
 
@@ -17,6 +22,11 @@ OPTIONAL_MODIFIERS = [
     "right_shift", "right_control", "right_alt", "right_command"
 ]
 ERROR_LOG_FILE = os.path.expanduser('~/.config/karabiner_keyboard/errors.log')
+# Installed with Karabiner-Elements.
+KARABINER_CLI = '/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli'
+LINT_TIMEOUT_SECONDS = 10
+
+logger = logging.getLogger(__name__)
 
 
 def log_error(message, exception=None):
@@ -228,7 +238,7 @@ def yaml_to_karabiner(yaml_data):
                     tap_key_parts = tap_key_str.split(' + ')
                     tap_key_code = tap_key_parts[-1]
                     tap_modifiers = [mod for mod in tap_key_parts[:-1] if mod in modification_keys]
-                    to_if_alone = [{"key_code": tap_key_code}]
+                    to_if_alone: list[dict[str, object]] = [{"key_code": tap_key_code}]
                     if tap_modifiers:
                         to_if_alone[0]["modifiers"] = tap_modifiers
                 else:
@@ -271,7 +281,7 @@ def yaml_to_karabiner(yaml_data):
                     tap_key_parts = tap_key_str.split(' + ')
                     tap_key_code = tap_key_parts[-1]
                     tap_modifiers = [mod for mod in tap_key_parts[:-1] if mod in modification_keys]
-                    to_action = [{"key_code": tap_key_code}]
+                    to_action: list[dict[str, object]] = [{"key_code": tap_key_code}]
                     if tap_modifiers:
                         to_action[0]["modifiers"] = tap_modifiers
                 else:
@@ -433,15 +443,69 @@ def write_enabled_flag():
         return False
 
 
+def fix_legacy_key_codes(node):
+    """Replace key codes Karabiner does not know (saved by older versions,
+    e.g. 'keypad_divide') with the real ones, in place. Returns node."""
+    if isinstance(node, dict):
+        for field, value in node.items():
+            if field == 'key_code' and isinstance(value, str):
+                node[field] = canonical_key_code(value)
+            else:
+                fix_legacy_key_codes(value)
+    elif isinstance(node, list):
+        for item in node:
+            fix_legacy_key_codes(item)
+    return node
+
+
+def lint_rule(rule):
+    """Ask Karabiner-Elements whether it would accept rule.
+
+    Returns Karabiner's error message if it would reject the rule, or None if
+    the rule is fine. Also returns None, with a warning in the log, when
+    karabiner_cli is missing or cannot run, so merging still works without it.
+    """
+    if not os.path.isfile(KARABINER_CLI):
+        logger.warning("Not checking the rule: %s not found", KARABINER_CLI)
+        return None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'kbkeyboard.json')
+            with open(path, 'w') as f:
+                json.dump({'title': 'KarabinerKeyboard', 'rules': [rule]}, f)
+            result = subprocess.run(
+                [KARABINER_CLI, '--lint-complex-modifications', path],
+                capture_output=True, text=True, timeout=LINT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning("Not checking the rule: karabiner_cli could not run: %s", str(e))
+        return None
+    if result.returncode == 0:
+        return None
+    output = (result.stdout + result.stderr).strip().replace(path + ': ', '')
+    return output or f"karabiner_cli exited with status {result.returncode}"
+
+
 def merge_into_karabiner_config():
-    """Merge the generated rule into the Karabiner configuration file.
+    """Merge the open keyboard's rule into the Karabiner configuration file
+    and make it the active keyboard.
 
     Returns:
         bool: True if merge was successful, False otherwise.
     """
     try:
         yaml_data = YAML_Config().data
-        new_rule = yaml_to_karabiner(yaml_data)
+        new_rule = fix_legacy_key_codes(yaml_to_karabiner(yaml_data))
+
+        # Karabiner rejects the whole karabiner.json if one rule is invalid,
+        # keeps running the old settings and opens its settings window. Check
+        # first and leave the file alone if it would.
+        if new_rule['manipulators']:
+            lint_error = lint_rule(new_rule)
+            if lint_error is not None:
+                print(f"Karabiner would reject the rule, so it was not merged: {lint_error}")
+                log_error("Karabiner-Elements would reject this keyboard's rule, so "
+                          f"karabiner.json was not changed: {lint_error}")
+                return False
 
         config_data = load_karabiner_config()
         selected_profile = get_selected_profile(config_data)
@@ -451,7 +515,16 @@ def merge_into_karabiner_config():
 
         existing_rule = find_rule_by_description(rules, new_rule['description'])
 
-        if existing_rule:
+        if not new_rule['manipulators']:
+            # A keyboard with no key settings. Karabiner rejects the whole
+            # file if a rule has no manipulators ("`manipulators` is missing
+            # or empty"), keeps running the old settings and opens its
+            # settings window. Removing the rule gives the intended result:
+            # no changes to any key.
+            if existing_rule:
+                rules.remove(existing_rule)
+            print(f"No key settings: rule '{new_rule['description']}' removed from the selected profile.")
+        elif existing_rule:
             index = rules.index(existing_rule)
             rules[index] = new_rule
             print(f"Rule '{new_rule['description']}' has been updated in the selected profile.")
@@ -460,6 +533,8 @@ def merge_into_karabiner_config():
             print(f"Rule '{new_rule['description']}' has been added to the selected profile.")
 
         save_karabiner_config(config_data)
+        manager = keyboard_manager()
+        manager.set_active(manager.selected_id)
         return True
     except Exception as e:
         error_msg = f"Error merging to Karabiner config: {e}"

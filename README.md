@@ -8,7 +8,11 @@
 Karabiner Keyboard is a user interface designed to simplify the customization of keyboard configurations using [Karabiner-Elements](https://github.com/pqrs-org/Karabiner-Elements). It eliminates the need to manually edit JSON files by providing a friendly UI for writing configurations directly to the Karabiner-Elements JSON file. This tool took inspiration from qmk, where users can adjust their keyboard settings through layers without diving into complex key overrides.
 
 ## Instructions
-For the latest release, please check the [Releases](https://github.com/bilbofroggins/KarabinerKeyboard/releases) section of this repository. Download & extract the zip file. The app stores a yaml file behind the scenes within ~/.config/karabiner_keyboard that gets translated into a karabiner config rule called "KBKeyboard" underneath complex modifications.
+For the latest release, please check the [Releases](https://github.com/bilbofroggins/KarabinerKeyboard/releases) section of this repository. Download & extract the zip file. The app stores one yaml file per keyboard behind the scenes within ~/.config/karabiner_keyboard/keyboards that gets translated into a karabiner config rule called "KBKeyboard" underneath complex modifications.
+
+**Keyboards**: The sidebar lists your keyboards. Each one is a separate, named set of key settings, so you can keep completely different setups (for example a laptop and an external board with a keypad). Click a keyboard to edit it. "Merge to config" writes the keyboard you are editing to Karabiner and makes it the active one (marked ● in the sidebar); only one keyboard is active at a time. Use "+ New" to create a keyboard from a layout template, and the ⚙ next to the selected keyboard to rename it, change its layout or delete it (click ⚙ again, the keyboard's name or "Done" to go back to its keys).
+
+**Layouts**: A layout is a YAML file describing a keyboard's physical keys. The app ships with a Mac laptop layout and a full-size layout with a keypad. To add your own or use one someone shared, put the file in `~/.config/karabiner_keyboard/layouts/`; see [LAYOUTS.md](LAYOUTS.md) for the format.
 
 From the Keyboard panel, press the keys you want to change, or click on the key. You can configure keys using several types:
 
@@ -32,7 +36,7 @@ Then click "Merge to config" in the top right to merge it to the Karabiner-Eleme
 **Note**: Configuration and logs are stored in `~/.config/karabiner_keyboard/` (including `errors.log` and `update.log`).
 
 ### Limitations
-English only hardcoded default keyboard at the moment
+The built-in layouts are US English (ANSI) Mac keyboards; other layouts need a layout file (see [LAYOUTS.md](LAYOUTS.md))
 Some assumptions are made
 * Most key overrides are set to "repeat": false
 * Most key overrides have all mod keys as optional

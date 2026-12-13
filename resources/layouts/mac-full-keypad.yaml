@@ -1,0 +1,38 @@
+---
+# Full-size Apple-style keyboard with navigation cluster and numeric keypad,
+# like the Magic Keyboard with Numeric Keypad. See LAYOUTS.md for the format.
+name: Mac (full size, keypad)
+description: Full-size keyboard with F13-F19, navigation keys and a keypad.
+author: KarabinerKeyboard
+
+rows:
+  # Function row: main block is 15 units wide, the navigation cluster starts
+  # at 15.25 and the keypad at 18.5.
+  - [escape, {gap: 1}, f1, f2, f3, f4, {gap: 0.5}, f5, f6, f7, f8,
+     {gap: 0.5}, f9, f10, f11, f12,
+     {gap: 0.25}, f13, f14, f15,
+     {gap: 0.25}, f16, f17, f18, f19]
+  - space_above: 0.25
+    keys:
+      [grave_accent_and_tilde, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, hyphen,
+       equal_sign, {key: delete_or_backspace, w: 2},
+       {gap: 0.25}, fn, home, page_up,
+       {gap: 0.25}, {key: keypad_num_lock, label: '⌧'}, keypad_equal_sign,
+       keypad_slash, keypad_asterisk]
+  - [{key: tab, w: 1.5}, q, w, e, r, t, y, u, i, o, p, open_bracket,
+     close_bracket, {key: backslash, w: 1.5},
+     {gap: 0.25}, delete_forward, end, page_down,
+     {gap: 0.25}, keypad_7, keypad_8, keypad_9, keypad_hyphen]
+  - [{key: caps_lock, w: 1.75}, a, s, d, f, g, h, j, k, l, semicolon, quote,
+     {key: return_or_enter, w: 2.25},
+     {gap: 3.5}, keypad_4, keypad_5, keypad_6, keypad_plus]
+  - [{key: left_shift, w: 2.25}, z, x, c, v, b, n, m, comma, period, slash,
+     {key: right_shift, w: 2.75},
+     {gap: 1.25}, up_arrow, {gap: 1.25},
+     keypad_1, keypad_2, keypad_3, {key: keypad_enter, h: 2}]
+  - [{key: left_control, w: 1.5}, {key: left_alt, w: 1.25},
+     {key: left_command, w: 1.5}, {key: spacebar, w: 6.5},
+     {key: right_command, w: 1.5}, {key: right_alt, w: 1.25},
+     {key: right_control, w: 1.5},
+     {gap: 0.25}, left_arrow, down_arrow, right_arrow,
+     {gap: 0.25}, {key: keypad_0, w: 2}, keypad_period]

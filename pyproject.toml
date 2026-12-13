@@ -14,6 +14,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pyinstaller>=6.3.0",
+  "pytest>=8.0",
 ]
 
 [project.scripts]
@@ -30,3 +31,7 @@ include-package-data = true
 [tool.setuptools.package-data]
 karabinerkeyboard = ["*.yaml", "*.json"]  # Must specify data files
 
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

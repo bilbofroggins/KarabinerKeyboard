@@ -1,39 +1,79 @@
+import logging
 import os
 
 import yaml
 
-from src.config import config
+logger = logging.getLogger(__name__)
 
 
 class YAML_Config:
+    """The layers of the keyboard that is open in the editor.
+
+    Which file that is comes from the keyboard manager; switching keyboards
+    calls load() with the new file.
+    """
     _instance = None
+    path: str
+    data: dict
+    overrides: dict
+    types: dict
+    simultaneous_overrides: dict
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super(YAML_Config, cls).__new__(cls)
-
-            cls._instance.data = None
-            cls._instance.overrides = {}
-            cls._instance.types = {}
-            cls._instance.simultaneous_overrides = {}
-
-            cls._instance.load_yaml()
+            instance = super().__new__(cls)
+            instance.path = ''
+            instance.data = {'layers': {0: {}}}
+            instance._clear_caches()
+            cls._instance = instance
+            # Imported here: the manager imports this module too.
+            from src.logic.keyboards import keyboard_manager
+            instance.load(keyboard_manager().selected_path())
         return cls._instance
 
-    def load_yaml(self):
+    def _clear_caches(self):
+        self.overrides = {}
+        self.types = {}
+        self.simultaneous_overrides = {}
+
+    def load(self, path):
+        """Switch to the keyboard stored at path."""
+        from src.logic.keyboards import normalize_keyboard_data
+        self.path = path
+        self._clear_caches()
         try:
-            with open(config.yaml_location, 'r') as file:
-                self.data = yaml.safe_load(file)
+            with open(path, encoding='utf-8') as file:
+                data = yaml.safe_load(file)
         except FileNotFoundError:
-            self.data = {'layers': {0:{}}}
+            data = None
+        except (OSError, yaml.YAMLError) as e:
+            # Do not overwrite a file we could not read.
+            logger.error("Failed to load keyboard %s: %s", path, str(e))
+            raise
+        fallback_name = os.path.splitext(os.path.basename(path))[0]
+        self.data = normalize_keyboard_data(data, fallback_name)
+        if data is None:
             self.save_yaml()
 
-    def save_yaml(self):
-        # Ensure the parent directory exists
-        os.makedirs(os.path.dirname(config.yaml_location), exist_ok=True)
+    def load_yaml(self):
+        self.load(self.path)
 
-        with open(config.yaml_location, 'w') as file:
-            yaml.safe_dump(self.data, file)
+    def save_yaml(self):
+        tmp_path = self.path + '.tmp'
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(tmp_path, 'w', encoding='utf-8') as file:
+                yaml.safe_dump(self.data, file, sort_keys=False, allow_unicode=True)
+            os.replace(tmp_path, self.path)
+        except OSError as e:
+            logger.error("Failed to save keyboard %s: %s", self.path, str(e))
+            raise
+
+    def add_layer(self, layer):
+        layer = int(layer)
+        if layer not in self.data['layers']:
+            self.data['layers'][layer] = {}
+            self.save_yaml()
 
     def layers(self):
         return self.data.get('layers', {}).keys()

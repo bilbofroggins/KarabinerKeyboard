@@ -49,6 +49,8 @@ class OSMSectionView(BaseView):
     def set_values(self, current_key):
         self.reset_values()
         osm_string = YAML_Config().key_overriddes(current_key[0].split(':')[0], current_key[0].split(':')[1])[1]
+        if osm_string is None:
+            return
         kb_keys = osm_string.split(' + ')
         for kb_key in kb_keys:
             self.state[self.map_to_key[kb_key]] = True

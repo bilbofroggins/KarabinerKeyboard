@@ -1,9 +1,13 @@
 import pyray as ray
+
 from src.config import config
+from src.logic.keyboards import keyboard_manager
+from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 from src.versions.update_view import UpdateView
 from src.views.edit_view import EditView
 from src.views.help_view import HelpView
+from src.views.keyboard_forms import KeyboardSettingsView, NewKeyboardView
 from src.views.keyboard_view import KeyboardView
 from src.views.layer_tabs_view import LayerTabsView
 
@@ -20,22 +24,53 @@ class ContentPanel(BaseView):
         self.layer_tabs_view = LayerTabsView(self.layer)
         self.help_view = HelpView()
         self.update_view = UpdateView()
+        self.new_keyboard_view = NewKeyboardView(self.open_keyboard)
+        self.keyboard_settings_view = KeyboardSettingsView(self.open_keyboard)
+        self.shown_keyboard_id = keyboard_manager().selected_id
+        self.last_option = self.list_panel.selected_option
+
+    def open_keyboard(self, keyboard_id: str) -> None:
+        """Select a keyboard and show its editor."""
+        self.list_panel.open_keyboard(keyboard_id)
+
+    def sync_selection(self) -> None:
+        """Reset editor state when the keyboard or the screen changes."""
+        option = self.list_panel.selected_option
+        keyboard_id = keyboard_manager().selected_id
+        if keyboard_id != self.shown_keyboard_id:
+            self.shown_keyboard_id = keyboard_id
+            self.layer[0] = 0
+            self.edit_view.reset_current_key()
+        if option != self.last_option:
+            self.last_option = option
+            if self.current_key[0] is not None:
+                self.edit_view.reset_current_key()
+            if option == "NewKeyboard":
+                self.new_keyboard_view.reset()
+            elif option == "KeyboardSettings":
+                self.keyboard_settings_view.reset()
+        if self.layer[0] not in YAML_Config().layers():
+            self.layer[0] = 0
 
     def draw(self):
         left_panel_width = self.list_panel.panel_width
+        col = left_panel_width + config.generic_padding
 
         # Draw the background for the content panel
         ray.draw_rectangle(left_panel_width, 0, config.window_width - left_panel_width, config.window_height,
                       self.background_color)
 
-        if self.list_panel.selected_option:
-            if self.list_panel.selected_option == "Keyboard":
-                row = self.layer_tabs_view.draw_tabs(config.small_padding*3, left_panel_width + config.generic_padding)
-                # Draw keyboard with some padding
-                row = self.keyboard_view.draw_keyboard(left_panel_width + config.generic_padding, row + config.small_padding*2)
-                self.edit_view.draw_edit_section(left_panel_width + config.generic_padding, row + config.small_padding*2)
-            elif self.list_panel.selected_option == "Help":
-                self.help_view.draw_help(left_panel_width + config.generic_padding,
-                                               config.generic_padding)
+        self.sync_selection()
+        option = self.list_panel.selected_option
+        if option == "Keyboard":
+            row = self.layer_tabs_view.draw_tabs(config.small_padding*3, col)
+            row = self.keyboard_view.draw_keyboard(col, row + config.small_padding*2)
+            self.edit_view.draw_edit_section(col, row + config.small_padding*2)
+        elif option == "NewKeyboard":
+            self.new_keyboard_view.draw_view(col, config.generic_padding)
+        elif option == "KeyboardSettings":
+            self.keyboard_settings_view.draw_view(col, config.generic_padding)
+        elif option == "Help":
+            self.help_view.draw_help(col, config.generic_padding)
 
         self.update_view.draw_updates(0, left_panel_width, config.window_height, config.window_width)

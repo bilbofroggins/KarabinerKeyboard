@@ -1,7 +1,6 @@
 import pyray as ray
 from src.config import config
 from src.devices.mouse_controller import MouseController
-from src.logic.key_mappings import *
 from src.panels.click_handler import ClickHandler
 import src.panels.global_vars as g
 
@@ -19,7 +18,8 @@ class DrawingHelper:
                 char_width = int(ray.measure_text_ex(g.special_font[0], char, font_size, spacing).x)
             else:
                 char_width = ray.measure_text(char, font_size)
-            col_offset += char_width + config.small_padding//2
+            # Must match draw_unicode_plus_text, which advances by small_padding.
+            col_offset += char_width + config.small_padding
         return col_offset
 
     @staticmethod
@@ -56,35 +56,24 @@ class DrawingHelper:
 
     @staticmethod
     def brighten(color, amount=100):
-        if type(color) == tuple:
-            ret = list(color)
-        else:
-            ret = color.to_tuple()
-        for i in range(0, 3):
-            ret[i] = min(255, color[i] + amount)
+        """Return color with amount added to R, G and B (as a tuple).
 
-        return ret
+        Accepts a tuple or list, so a brightened color can be brightened again.
+        """
+        r, g, b, a = color
+        return (min(255, r + amount), min(255, g + amount), min(255, b + amount), a)
 
     @staticmethod
     def darken(color, amount=100):
-        if type(color) == tuple:
-            ret = list(color)
-        else:
-            ret = color.to_tuple()
-        for i in range(0, 3):
-            ret[i] = max(0, color[i] - amount)
-
-        return ret
+        """Return color with amount taken from R, G and B (as a tuple)."""
+        r, g, b, a = color
+        return (max(0, r - amount), max(0, g - amount), max(0, b - amount), a)
 
     @staticmethod
     def make_transparent(color, amount=100):
-        if type(color) == tuple:
-            ret = list(color)
-        else:
-            ret = color.to_tuple()
-        ret[3] = max(0, color[3] - amount)
-
-        return ret
+        """Return color with amount taken from its alpha (as a tuple)."""
+        r, g, b, a = color
+        return (r, g, b, max(0, a - amount))
 
     @staticmethod
     def generic_clickable(row, col, width, height, draw_callback, hover_callback, click_callback, click_args=None, draw_args=None):

@@ -109,12 +109,14 @@ class LayerTabsView(BaseView):
         for layer in YAML_Config().layers():
             layer_name = "Layer " + str(layer) if layer > 0 else "Default"
             width = ray.measure_text(layer_name, config.small_font_size)
-            _, last_col = DrawingHelper.generic_clickable(
+            result = DrawingHelper.generic_clickable(
                 row, last_col + config.small_padding*2,
                 width, config.small_font_size,
                 self.draw_callback, self.hover_callback, self.click_callback,
                 [layer], [layer, self.current_layer[0]]
             )
+            if result is not None:  # draw_tab always returns (row, end_col)
+                last_col = result[1]
 
         self.draw_on_off_toggle(row - config.small_padding, config.window_width - 300)
 

@@ -123,7 +123,7 @@ class AskView(BaseView):
                     self.search_text += chr(key)
                 key = ray.get_char_pressed()
 
-            if ray.is_key_pressed(ray.KEY_BACKSPACE) and len(self.search_text) > 0:
+            if ray.is_key_pressed(ray.KeyboardKey.KEY_BACKSPACE) and len(self.search_text) > 0:
                 self.show_results = True
                 self.search_text = self.search_text[:-1]  # Remove the last character
 
@@ -168,7 +168,7 @@ class AskView(BaseView):
         def click_callback(app):
             bundle = app.bundle()
             # TODO: Let the user know something is wrong, preferably don't show it in the fitst place
-            if bundle == None:
+            if bundle is None:
                 return
 
             self.search_text = ""

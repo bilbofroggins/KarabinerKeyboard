@@ -1,5 +1,10 @@
 class GlobalState:
     _instance = None
+    input_focus: str
+    frame: int
+    highlighted_keys: list[list[str]]
+    highlighted_frame_start: int
+    is_keyboard_hover: bool
 
     def __new__(cls):
         if cls._instance is None:

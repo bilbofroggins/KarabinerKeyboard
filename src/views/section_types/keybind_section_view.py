@@ -4,7 +4,7 @@ from src.components.drawing_helper import DrawingHelper
 from src.config import config
 from src.devices.keyboard_controller import KeyboardController
 from src.logic.global_state import GlobalState
-from src.logic.key_mappings import kb_to_rl_key_map, rl_to_display_key_map
+from src.logic.key_codes import display_label
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 import src.panels.global_vars as g
@@ -86,7 +86,7 @@ class KeybindSectionView(BaseView):
             del self.state[index]
 
         for i, chord in enumerate(self.state):
-            chord_text = ''.join([rl_to_display_key_map[kb_to_rl_key_map[key]] for key in chord])
+            chord_text = ''.join([display_label(key) for key in chord])
             width = DrawingHelper.measure_unicode_plus_text(chord_text, config.font_size, 1)
             DrawingHelper.generic_clickable(row, col, width, config.font_size, draw_chord, hover_chord, click_chord, [i], [chord_text, width])
             ray.draw_line_ex(ray.Vector2(col, row_under),
@@ -107,6 +107,8 @@ class KeybindSectionView(BaseView):
     def set_values(self, current_key):
         self.reset_values()
         key_type, data = YAML_Config().key_overriddes(current_key[0].split(':')[0], current_key[0].split(':')[1])
+        if data is None:
+            return
         if key_type == 'single':
             self.state.append(data.split(' + '))
         else:

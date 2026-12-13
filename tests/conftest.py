@@ -1,0 +1,19 @@
+import pytest
+
+from src.config import config
+from src.logic import keyboards, merge_kb_config
+
+
+@pytest.fixture(autouse=True)
+def isolate_real_config(tmp_path_factory, monkeypatch):
+    """Keep every test away from the real ~/.config files.
+
+    The app computes these paths at import time, so changing HOME is not enough.
+    """
+    sandbox = tmp_path_factory.mktemp('config')
+    monkeypatch.setattr(config, 'app_config_dir', str(sandbox / 'karabiner_keyboard'))
+    monkeypatch.setattr(config, 'layouts_dir', str(sandbox / 'karabiner_keyboard' / 'layouts'))
+    karabiner_json = str(sandbox / 'karabiner' / 'karabiner.json')
+    monkeypatch.setattr(config, 'kb_config_location', karabiner_json)
+    monkeypatch.setattr(merge_kb_config, 'KARABINER_CONFIG_PATH', karabiner_json)
+    monkeypatch.setattr(keyboards, '_manager', None)

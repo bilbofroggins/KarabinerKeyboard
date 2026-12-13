@@ -46,17 +46,12 @@ class KeyboardController():
     @classmethod
     def listen_to_keys(cls):
         if len(cls.keys_held_down) and len(KeyboardController.removed_keys()):
-            to_add = []
-            keys_held_copy = cls.keys_held_down.copy()
+            # Keys raylib reports that have no Karabiner code are ignored.
+            kb_keys = [rl_to_kb_key_map[key] for key in cls.keys_held_down
+                       if key in rl_to_kb_key_map]
             # Put the mod keys in first, then normal keys
-            for key in keys_held_copy:
-                kb_key = rl_to_kb_key_map[key]
-                if kb_key in modification_keys:
-                    to_add.append(kb_key)
-                    cls.keys_held_down.remove(key)
-            for key in cls.keys_held_down:
-                kb_key = rl_to_kb_key_map[key]
-                to_add.append(kb_key)
+            to_add = [k for k in kb_keys if k in modification_keys]
+            to_add += [k for k in kb_keys if k not in modification_keys]
 
             cls.keys_held_down = set()
             return to_add[:]

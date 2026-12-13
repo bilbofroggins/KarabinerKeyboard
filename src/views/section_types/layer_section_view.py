@@ -1,10 +1,12 @@
+from typing import Any
+
 import pyray as ray
 
 from src.components.drawing_helper import DrawingHelper
 from src.config import config
 from src.devices.keyboard_controller import KeyboardController
 from src.logic.global_state import GlobalState
-from src.logic.key_mappings import kb_to_rl_key_map, rl_to_display_key_map, modification_keys, get_shifted_key
+from src.logic.key_codes import display_label
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 
@@ -12,7 +14,7 @@ from src.panels.base_panel import BaseView
 class LayerSectionView(BaseView):
     def __init__(self, current_key, reset_current_key_callback):
         super().__init__()
-        self.state = {'layer': None, 'layer_type': None, 'tap_key': None}
+        self.state: dict[str, Any] = {'layer': None, 'layer_type': None, 'tap_key': None}
         self.current_key = current_key
         self.reset_current_key_callback = reset_current_key_callback
 
@@ -50,7 +52,8 @@ class LayerSectionView(BaseView):
             col += config.small_padding
 
         text = "New Layer"
-        col += DrawingHelper.button(text, False, row, col, config.small_font_size, self.click_layer_callback, [layer + 1])
+        new_layer = max(YAML_Config().layers(), default=-1) + 1
+        col += DrawingHelper.button(text, False, row, col, config.small_font_size, self.click_layer_callback, [new_layer])
         col += config.small_padding
 
         return row + config.small_font_size + config.generic_padding
@@ -77,7 +80,7 @@ class LayerSectionView(BaseView):
 
         if self.state['tap_key']:
             # self.state['tap_key'] is an array like ['left_shift', 'hyphen']
-            tap_text = ''.join([rl_to_display_key_map[kb_to_rl_key_map[key]] for key in self.state['tap_key']])
+            tap_text = ''.join([display_label(key) for key in self.state['tap_key']])
             DrawingHelper.draw_unicode_plus_text(tap_text, row, col, config.small_font_size, ray.BLACK)
             col += DrawingHelper.measure_unicode_plus_text(tap_text, config.small_font_size) + config.small_padding * 5
 
@@ -101,7 +104,7 @@ class LayerSectionView(BaseView):
         DrawingHelper.button("Confirm", False, row, col, config.small_font_size, self.submit, [])
 
     def reset_values(self):
-        self.state = {'layer': None, 'layer_type': None, 'tap_key': None}
+        self.state: dict[str, Any] = {'layer': None, 'layer_type': None, 'tap_key': None}
 
     def set_values(self, current_key):
         self.reset_values()
