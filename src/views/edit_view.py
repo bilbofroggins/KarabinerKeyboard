@@ -8,6 +8,7 @@ from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 from src.views.section_types.keybind_section_view import KeybindSectionView
 from src.views.section_types.layer_section_view import LayerSectionView
+from src.views.section_types.osm_section_view import OSMSectionView
 from src.views.section_types.shell_section_view import ShellSectionView
 from src.views.section_types.conditional_section_view import ConditionalSectionView
 
@@ -20,6 +21,7 @@ class EditView(BaseView):
         self.sections = {
             "Keybind": KeybindSectionView(current_key, self.reset_current_key),
             "Layer": LayerSectionView(current_key, self.reset_current_key),
+            "One-Shot": OSMSectionView(current_key, self.reset_current_key),
             "Shell": ShellSectionView(current_key, self.reset_current_key),
             "Conditional": ConditionalSectionView(current_key, self.reset_current_key)
         }
@@ -51,6 +53,8 @@ class EditView(BaseView):
             self.section_shown = self.sections["Conditional"]
         elif key_type.split('|')[0] == 'layer':
             self.section_shown = self.sections["Layer"]
+        elif key_type == 'osm':
+            self.section_shown = self.sections["One-Shot"]
         else:
             self.section_shown = self.sections["Keybind"]
 

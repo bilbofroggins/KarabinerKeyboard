@@ -7,6 +7,7 @@ from src.config import config
 from src.devices.keyboard_controller import KeyboardController
 from src.logic.global_state import GlobalState
 from src.logic.key_codes import display_label
+from src.logic.key_mappings import is_one_shot_tap
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 
@@ -81,6 +82,8 @@ class LayerSectionView(BaseView):
         if self.state['tap_key']:
             # self.state['tap_key'] is an array like ['left_shift', 'hyphen']
             tap_text = ''.join([display_label(key) for key in self.state['tap_key']])
+            if is_one_shot_tap(self.state['tap_key']):
+                tap_text += " (one-shot: applies to the next key)"
             DrawingHelper.draw_unicode_plus_text(tap_text, row, col, config.small_font_size, ray.BLACK)
             col += DrawingHelper.measure_unicode_plus_text(tap_text, config.small_font_size) + config.small_padding * 5
 

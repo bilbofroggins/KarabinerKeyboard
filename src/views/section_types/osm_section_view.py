@@ -24,14 +24,18 @@ class OSMSectionView(BaseView):
     def submit(self):
         save_type = "osm"
         save_data = ' + '.join([self.reverse_mapping[key] for key, value in self.state.items() if value])
+        if not save_data:
+            # No modifier chosen, so there is nothing to save.
+            return
         YAML_Config().save(self.current_key[0].split(':')[0], self.current_key[0].split(':')[1], save_type, save_data)
         self.reset_current_key_callback()
 
     def draw_section(self, row, col):
-        ray.draw_text("Implementation coming soon", col, row, config.font_size, ray.DARKBLUE)
-        return
+        hint = "Tap: the next key gets these modifiers. Hold: they act as normal modifiers."
+        DrawingHelper.draw_unicode_plus_text(hint, row, col, config.small_font_size, ray.GRAY)
+        row += config.small_font_size + config.generic_padding
 
-        for mod_key in self.state.keys():
+        for mod_key in self.state:
             col += DrawingHelper.button(
                 mod_key, self.state[mod_key],
                 row, col, config.small_font_size,

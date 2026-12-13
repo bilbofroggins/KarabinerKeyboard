@@ -87,3 +87,86 @@ def test_merge_refuses_a_rule_karabiner_would_reject(tmp_path, monkeypatch):
     assert merge_kb_config.merge_into_karabiner_config() is False
     assert kb_json.read_text() == original
     assert 'bad rule' in (tmp_path / 'errors.log').read_text()
+
+
+def _manipulators(layers):
+    from src.logic.merge_kb_config import yaml_to_karabiner
+    return yaml_to_karabiner({'layers': layers})['manipulators']
+
+
+def test_lt_tap_of_only_modifiers_is_one_shot():
+    from src.logic.merge_kb_config import ONE_SHOT_TIMEOUT_MILLISECONDS
+    [manipulator] = _manipulators({
+        0: {'grave_accent_and_tilde': {'type': 'layer|LT', 'data': '2|left_shift'}},
+        2: {},
+    })
+    assert manipulator['to'] == [{'set_variable': {'name': 'layer2', 'value': 1}}]
+    assert manipulator['to_after_key_up'] == [{'set_variable': {'name': 'layer2', 'value': 0}}]
+    assert manipulator['to_if_alone'] == [{'sticky_modifier': {'left_shift': 'on'}}]
+    # Arms however long the key is held, not only within Karabiner's 1 s default.
+    assert manipulator['parameters'] == {
+        'basic.to_if_alone_timeout_milliseconds': ONE_SHOT_TIMEOUT_MILLISECONDS}
+    assert ONE_SHOT_TIMEOUT_MILLISECONDS > 0  # 0 would never arm
+
+
+def test_one_shot_uses_karabiner_option_names():
+    [manipulator] = _manipulators({
+        0: {'tab': {'type': 'layer|LT', 'data': '1|left_alt + right_alt + left_command'}},
+        1: {},
+    })
+    assert manipulator['to_if_alone'] == [
+        {'sticky_modifier': {'left_option': 'on'}},
+        {'sticky_modifier': {'right_option': 'on'}},
+        {'sticky_modifier': {'left_command': 'on'}},
+    ]
+
+
+def test_lt_tap_with_a_regular_key_is_unchanged():
+    taps = _manipulators({
+        0: {'caps_lock': {'type': 'layer|LT', 'data': '1|left_shift + hyphen'},
+            'tab': {'type': 'layer|LT', 'data': '1'}},
+        1: {},
+    })
+    assert [m['to_if_alone'] for m in taps] == [
+        [{'key_code': 'hyphen', 'modifiers': ['left_shift']}],
+        [{'key_code': 'tab'}],
+    ]
+    assert all('parameters' not in m for m in taps)
+
+
+def test_osm_key_holds_as_modifiers_and_taps_as_one_shot():
+    from src.logic.merge_kb_config import ONE_SHOT_TIMEOUT_MILLISECONDS
+    [manipulator] = _manipulators({0: {'right_shift': {'type': 'osm', 'data': 'left_shift + left_alt'}}})
+    assert manipulator['to'] == [{'key_code': 'left_shift', 'modifiers': ['left_alt']}]
+    assert manipulator['to_if_alone'] == [
+        {'sticky_modifier': {'left_shift': 'on'}},
+        {'sticky_modifier': {'left_option': 'on'}},
+    ]
+    assert manipulator['parameters'] == {
+        'basic.to_if_alone_timeout_milliseconds': ONE_SHOT_TIMEOUT_MILLISECONDS}
+
+
+def test_osm_key_with_one_modifier_has_no_extra_modifiers():
+    [manipulator] = _manipulators({0: {'right_shift': {'type': 'osm', 'data': 'left_command'}}})
+    assert manipulator['to'] == [{'key_code': 'left_command'}]
+
+
+def test_osm_key_without_modifiers_is_skipped():
+    assert _manipulators({0: {'right_shift': {'type': 'osm', 'data': ''}}}) == []
+
+
+def test_one_shot_rules_pass_karabiner_lint():
+    import os
+
+    import pytest
+
+    from src.logic import merge_kb_config
+    if not os.path.isfile(merge_kb_config.KARABINER_CLI):
+        pytest.skip("Karabiner-Elements is not installed")
+    rule = merge_kb_config.yaml_to_karabiner({'layers': {
+        0: {'grave_accent_and_tilde': {'type': 'layer|LT', 'data': '2|left_shift'},
+            'tab': {'type': 'layer|LT', 'data': '2|right_alt + right_command'},
+            'right_shift': {'type': 'osm', 'data': 'left_alt + left_control'}},
+        2: {},
+    }})
+    assert merge_kb_config.lint_rule(rule) is None

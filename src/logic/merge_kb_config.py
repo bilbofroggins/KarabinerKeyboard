@@ -9,7 +9,7 @@ from datetime import datetime
 
 from src.config import config
 from src.logic.key_codes import canonical_key_code
-from src.logic.key_mappings import modification_keys
+from src.logic.key_mappings import is_one_shot_tap, modification_keys
 from src.logic.keyboards import keyboard_manager
 from src.logic.yaml_config import YAML_Config
 
@@ -25,6 +25,12 @@ ERROR_LOG_FILE = os.path.expanduser('~/.config/karabiner_keyboard/errors.log')
 # Installed with Karabiner-Elements.
 KARABINER_CLI = '/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli'
 LINT_TIMEOUT_SECONDS = 10
+# sticky_modifier only knows Karabiner's names for the Option keys.
+STICKY_MODIFIER_NAMES = {'left_alt': 'left_option', 'right_alt': 'right_option'}
+# Karabiner skips to_if_alone when the key is held longer than this (default
+# 1000 ms). One-shot keys should arm however long they are held, like QMK's
+# one-shot mods, but 0 would mean never, so use a day.
+ONE_SHOT_TIMEOUT_MILLISECONDS = 24 * 60 * 60 * 1000
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +98,15 @@ def find_rule_by_description(rules, description):
         if rule.get('description') == description:
             return rule
     return None
+
+
+def one_shot_events(modifiers: list[str]) -> list[dict[str, object]]:
+    """to_if_alone events that arm modifiers for the next key press only."""
+    return [{"sticky_modifier": {STICKY_MODIFIER_NAMES.get(mod, mod): "on"}} for mod in modifiers]
+
+
+def one_shot_parameters() -> dict[str, object]:
+    return {"basic.to_if_alone_timeout_milliseconds": ONE_SHOT_TIMEOUT_MILLISECONDS}
 
 
 def build_conditions(layer_num, max_layer, apps):
@@ -232,7 +247,12 @@ def yaml_to_karabiner(yaml_data):
                 target_layer = int(layernum)
 
                 # Build the to_if_alone action
-                if tap_key_str:
+                parameters = None
+                if tap_key_str and is_one_shot_tap(tap_key_str.split(' + ')):
+                    # Modifiers only (e.g., "left_shift"): one-shot modifier
+                    to_if_alone = one_shot_events(tap_key_str.split(' + '))
+                    parameters = one_shot_parameters()
+                elif tap_key_str:
                     # Custom tap key specified (e.g., "left_shift + hyphen")
                     # Split into key_code and modifiers
                     tap_key_parts = tap_key_str.split(' + ')
@@ -257,6 +277,8 @@ def yaml_to_karabiner(yaml_data):
                     "to_after_key_up": [{"set_variable": {"name": f"layer{target_layer}", "value": 0}}],
                     "to_if_alone": to_if_alone
                 })
+                if parameters:
+                    manipulator["parameters"] = parameters
 
             # TODO: Tap key is not supported in the UI yet but could be similar to LT
             elif 'layer|TO' in key_type:  # Toggle layer with tap
@@ -338,14 +360,19 @@ def yaml_to_karabiner(yaml_data):
                 })
 
             elif key_type == 'osm':  # One-shot modifier
-                key_code = key_data[-1]
-                modifiers = [mod for mod in key_data[:-1] if mod in modification_keys]
+                # key_data is e.g. "left_shift + left_command"
+                modifiers = [mod for mod in (key_data or '').split(' + ') if mod in modification_keys]
+                if not modifiers:
+                    continue
+                # Held, the key acts as the modifiers. Tapped, they apply to
+                # the next key pressed.
+                to_event: dict[str, object] = {"key_code": modifiers[0]}
+                if modifiers[1:]:
+                    to_event["modifiers"] = modifiers[1:]
                 manipulator.update({
-                    "to": [{
-                        "key_code": key_code,
-                        "modifiers": modifiers,
-                        "one_shot": True
-                    }]
+                    "to": [to_event],
+                    "to_if_alone": one_shot_events(modifiers),
+                    "parameters": one_shot_parameters()
                 })
 
             elif key_type == 'shell':

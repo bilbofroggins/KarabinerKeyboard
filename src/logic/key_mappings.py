@@ -144,3 +144,9 @@ def get_shifted_key(key):
 # Set of modification keys
 modification_keys = set(['left_shift', 'right_shift', 'left_control', 'right_control', 'left_alt',
                      'right_alt', 'left_command', 'right_command'])
+
+
+def is_one_shot_tap(keys):
+    """An LT tap made only of modifiers (e.g. ['left_shift']) is a one-shot
+    modifier: tapping the key applies it to the next key pressed."""
+    return bool(keys) and all(key in modification_keys for key in keys)

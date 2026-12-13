@@ -20,8 +20,10 @@ From the Keyboard panel, press the keys you want to change, or click on the key.
 
 **Layer**: Create keyboard layers with different activation modes:
 * Layer|MO = Momentary (layer activates while holding the key, resets when released)
-* Layer|LT = Layer with Tap (momentary layer, but taps the key if no layer keys were pressed)
+* Layer|LT = Layer with Tap (momentary layer, but taps the key if no layer keys were pressed). If the tap is only modifiers (e.g. just ⇧), tapping the key is a one-shot: the modifiers apply to the next key you press
 * Layer|TO = Toggle (one tap toggles the layer on; use another key to toggle back)
+
+**One-Shot**: Pick one or more modifiers. Hold the key and it acts as those modifiers. Tap it and they apply to the next key you press only. While a one-shot is waiting, Karabiner-Elements shows an indicator on screen (you can hide it in its Settings > UI).
 
 **Shell**: Execute shell commands when a key is pressed.
 
