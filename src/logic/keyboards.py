@@ -20,6 +20,7 @@ import yaml
 
 from src.config import config
 from src.logic.layouts import DEFAULT_LAYOUT_ID
+from src.logic.yaml_io import write_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +53,9 @@ def _read_yaml(path: str) -> object:
 
 
 def _write_yaml(path: str, data: object) -> None:
-    """Write via a temp file so a crash never leaves a half-written file."""
-    tmp_path = path + '.tmp'
+    """Write safely (see write_yaml) and log failures."""
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(tmp_path, 'w', encoding='utf-8') as file:
-            yaml.safe_dump(data, file, sort_keys=False, allow_unicode=True)
-        os.replace(tmp_path, path)
+        write_yaml(path, data)
     except OSError as e:
         logger.error("Failed to write %s: %s", path, str(e))
         raise

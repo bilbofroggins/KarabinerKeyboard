@@ -3,6 +3,8 @@ import os
 
 import yaml
 
+from src.logic.yaml_io import write_yaml
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,12 +61,8 @@ class YAML_Config:
         self.load(self.path)
 
     def save_yaml(self):
-        tmp_path = self.path + '.tmp'
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            with open(tmp_path, 'w', encoding='utf-8') as file:
-                yaml.safe_dump(self.data, file, sort_keys=False, allow_unicode=True)
-            os.replace(tmp_path, self.path)
+            write_yaml(self.path, self.data)
         except OSError as e:
             logger.error("Failed to save keyboard %s: %s", self.path, str(e))
             raise

@@ -121,3 +121,34 @@ def test_hand_edited_file_with_missing_fields_loads(base_dir):
     assert info is not None
     assert (info.name, info.layout) == ('bare', 'mac-ansi')
     assert YAML_Config().data['layers'] == {0: {}}
+
+
+def test_saving_through_a_symlinked_file_keeps_the_link(base_dir, tmp_path_factory):
+    """A keyboard file linked into a dotfiles repo must stay linked after a save."""
+    repo = tmp_path_factory.mktemp('repo')
+    real = repo / 'default.yaml'
+    real.write_text(yaml.safe_dump({'name': 'Default', 'layout': 'mac-ansi', 'layers': {0: {}}}))
+    (base_dir / 'keyboards').mkdir()
+    link = base_dir / 'keyboards' / 'default.yaml'
+    link.symlink_to(real)
+
+    keyboards.keyboard_manager().update('default', name='Renamed')
+    editor = YAML_Config()
+    editor.add_layer(3)
+    editor.save_yaml()
+
+    assert link.is_symlink()
+    assert read(real)['name'] == 'Renamed'
+    assert 3 in read(real)['layers']
+    assert not list(repo.glob('*.tmp'))
+
+
+def test_saving_through_a_symlinked_keyboards_folder(base_dir, tmp_path_factory):
+    repo = tmp_path_factory.mktemp('repo')
+    (base_dir / 'keyboards').symlink_to(repo, target_is_directory=True)
+
+    manager = keyboards.keyboard_manager()
+    new_id = manager.create('Laptop', 'mac-ansi')
+
+    assert (base_dir / 'keyboards').is_symlink()
+    assert read(repo / f'{new_id}.yaml')['name'] == 'Laptop'
