@@ -161,6 +161,26 @@ never saves an empty binding. "Clear Key" is the way to remove one.
 
 For custom hover/click behavior, use `DrawingHelper.generic_clickable()` with separate draw/hover/click callbacks.
 
+## Text Boxes
+
+`TextInput` (`src/components/text_input.py`) is the one-line text box used
+for shell commands, variable names and keyboard names.
+
+- The editing steps (word movement, deleting, which characters are allowed,
+  clicking, scrolling) are plain functions in `src/logic/text_editing.py`,
+  tested in `tests/test_text_input.py` without a window.
+- `TextInput(allow_line_breaks=True)` (shell commands) keeps pasted line
+  breaks and tabs, drawn as a grey `↵` and `⇥`. Other boxes turn them
+  into spaces.
+- Text is drawn with DejaVu Sans through `TextFont`
+  (`src/components/text_font.py`), not raylib's built-in font, which only
+  has codepoints 32-255. A raylib font holds a fixed set of glyphs, so
+  `TextFont` reloads it when a box gets a character it hasn't loaded yet.
+  The old font is unloaded a frame later, because draw calls earlier in the
+  frame may still use its texture.
+- A character DejaVu has no glyph for loads with no image and no advance,
+  so it would be invisible and zero width. Boxes show it as a grey `□`.
+
 ## Input Controllers
 
 `KeyboardController` and `MouseController` use **class-level state** with `@classmethod`/`@staticmethod` methods. They are not instantiated:

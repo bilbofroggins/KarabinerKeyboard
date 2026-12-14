@@ -12,12 +12,6 @@ Most urgent first. Line numbers are as of commit 26ec74e.
   - Only the selected profile gets the rule, and a new rule is appended last, so earlier rules on the same keys win (`:69-76`, `:459`).
   - `json.dump` escapes non-ASCII characters; use `ensure_ascii=False`.
 
-- Fix the text box (`src/components/text_input.py`), used for shell commands.
-  - Pasted newlines are removed with no separator (`cd ~/proj` + newline + `make` → `cd ~/projmake`), and non-ASCII characters are dropped silently (`:30`, `:74`).
-  - The cursor is drawn in the wrong place when the text is cut off on the right (`:150-155`).
-  - Holding Backspace deletes only one character; use `is_key_pressed_repeat`.
-  - Unverified: Karabiner runs `shell_command` with a minimal PATH, so Homebrew tools may not be found. A hint in the UI would help.
-
 - Tests, type checking and dev docs.
   - `uv run python src/main.py` (`AGENTS.md:7`, `DEVELOPMENT.md:263-264`) fails to import `src`. `src/window.py:15` imports `config` instead of `src.config`, which creates two separate config objects. Use `src.*` everywhere and run with `python -m src.main`.
   - pytest isn't in the dev extra, so `task test` runs Homebrew's pytest, which has no raylib. Make it `uv run --locked --extra dev pytest`. Add golden YAML→JSON tests, plus a test that merging leaves other rules and profiles byte-for-byte unchanged.
@@ -39,6 +33,10 @@ Most urgent first. Line numbers are as of commit 26ec74e.
 
 - Disclose telemetry and add an opt-out.
   `track_event("app_launch")` (`src/main.py:47-48`) runs on every launch. It sends a persistent anonymous ID (`~/.config/karabiner_keyboard/.analytics_id`), the architecture, macOS version and app version to a Google Apps Script URL (`src/config.py:38`), which also sees the IP address. The README and the site don't mention it, and it can only be turned off by editing the source. Add a note, a toggle in Help, and an environment variable such as `KBK_NO_TELEMETRY`.
+
+- Shell commands can't find Homebrew tools. Wait until someone runs into it.
+  - Karabiner runs `shell_command` with `/bin/sh -c` and very few environment variables, so PATH is `/usr/bin:/bin:/usr/sbin:/sbin` (Karabiner docs: "to.shell_command" and "Set environment variables"). A key bound to `yabai -m window --focus next` fails without any message; `/opt/homebrew/bin/yabai` works.
+  - Ideas: a hint under the Shell box; a check that suggests the full path when the first word is in `/opt/homebrew/bin` or `/usr/local/bin`; or adding those to PATH at merge. Karabiner's own fix is a PATH line in `/Library/Application Support/org.pqrs/config/karabiner_environment`, which needs sudo.
 
 - UI cleanup (low priority).
   - Clicking a key that's part of a chord opens either the key or the chord, depending on a 60-frame timer (`key_view.py:174-178`, `global_state.py:18-22`).

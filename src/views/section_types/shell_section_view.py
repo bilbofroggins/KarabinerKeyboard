@@ -11,7 +11,7 @@ from src.panels.base_panel import BaseView
 class ShellSectionView(BaseView):
     def __init__(self, current_key, reset_current_key_callback):
         super().__init__()
-        self.text_input = TextInput()
+        self.text_input = TextInput(allow_line_breaks=True)
         self.reset_current_key_callback = reset_current_key_callback
         self.current_key = current_key
 

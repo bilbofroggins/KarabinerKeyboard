@@ -27,7 +27,7 @@ Pick "New Layer" to send the key to a layer that doesn't exist yet; it is create
 
 **One-Shot**: Pick one or more modifiers. Hold the key and it acts as those modifiers. Tap it and they apply to the next key you press only. While a one-shot is waiting, Karabiner-Elements shows an indicator on screen (you can hide it in its Settings > UI).
 
-**Shell**: Execute shell commands when a key is pressed.
+**Shell**: Execute shell commands when a key is pressed. You can paste a command of several lines: each line break is kept and shown as a grey ↵, and the lines run in order. Any character can be typed or pasted; one the font can't draw (emoji, Chinese) shows as a grey □ but is saved as typed. The text boxes use the usual Mac keys: ⌥←/→ move a word, ⌘←/→ jump to the start or end, ⌥⌫ deletes a word, ⌘⌫ deletes to the start, and clicking puts the cursor there.
 
 **Conditional**: Use variables to create dynamic behavior:
 * **Get mode**: Make a key only activate when a variable is true (adds an `if` condition to what the key already does; "Remove condition" takes it off)
