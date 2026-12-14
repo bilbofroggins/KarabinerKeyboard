@@ -39,7 +39,8 @@ class MyApp:
         BundleIds()
 
     def run(self):
-        while not ray.window_should_close():
+        # Also stop when an update is ready: update.sh waits for this process to exit
+        while not ray.window_should_close() and not self.content_panel.updater.restart_requested:
             KeyboardController.update()
 
             for panel in g.panel_registry:

@@ -43,7 +43,7 @@ from karabinerkeyboard.util import (
 APP_NAME = 'KarabinerKeyboard'
 SPEC_FILE = Path('KarabinerKeyboard.spec')
 VERSION_FILE = Path('src/versions/version.py')
-UPDATES_FILE = Path('src/versions/updates.py')  # holds the repo the app updates from
+UPDATES_FILE = Path('src/versions/updater.py')  # holds the repo the app updates from
 RELEASE_RECORD = Path('dist/release.json')  # what task release built, for task publish
 RELEASE_BRANCH = 'main'
 ARCHES = ('arm64', 'x86_64')
@@ -425,9 +425,9 @@ def cmd_release(args: argparse.Namespace) -> None:
 
 def update_repo() -> str:
     """The GitHub repo the in-app updater checks, from UPDATES_FILE."""
-    match = re.search(r"^repo = '([\w.-]+/[\w.-]+)'$", UPDATES_FILE.read_text(), re.M)
+    match = re.search(r"^REPO = '([\w.-]+/[\w.-]+)'$", UPDATES_FILE.read_text(), re.M)
     if not match:
-        raise BuildError(f"Could not find `repo = 'owner/name'` in {UPDATES_FILE}")
+        raise BuildError(f"Could not find `REPO = 'owner/name'` in {UPDATES_FILE}")
     return match.group(1)
 
 

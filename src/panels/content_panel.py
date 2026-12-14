@@ -5,6 +5,7 @@ from src.logic.keyboards import keyboard_manager
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 from src.versions.update_view import UpdateView
+from src.versions.updater import Updater
 from src.views.edit_view import EditView
 from src.views.help_view import HelpView
 from src.views.keyboard_forms import KeyboardSettingsView, NewKeyboardView
@@ -22,8 +23,9 @@ class ContentPanel(BaseView):
         self.keyboard_view = KeyboardView(self.layer, self.current_key)
         self.edit_view = EditView(self.current_key)
         self.layer_tabs_view = LayerTabsView(self.layer)
-        self.help_view = HelpView()
-        self.update_view = UpdateView()
+        self.updater = Updater()  # shared by the update banner and Help
+        self.help_view = HelpView(self.updater)
+        self.update_view = UpdateView(self.updater)
         self.new_keyboard_view = NewKeyboardView(self.open_keyboard)
         self.keyboard_settings_view = KeyboardSettingsView(self.open_keyboard)
         self.shown_keyboard_id = keyboard_manager().selected_id

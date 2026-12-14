@@ -279,7 +279,7 @@ def _release_list(repo: str) -> list[tuple[str, str]]:
 
 
 def _app_version(version: str, what: str) -> tuple[int, ...]:
-    """Parse like src/versions/version_compare.py, which pads with zeros to compare."""
+    """Parse like src/versions/updater.py, whose is_newer pads with zeros."""
     if not re.fullmatch(r'\d+(\.\d+)*', version):
         raise BuildError(f"The {what} version {version!r} is not dotted numbers like 0.1.12; "
                          "the in-app updater cannot parse it")

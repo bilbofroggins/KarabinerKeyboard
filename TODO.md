@@ -2,25 +2,8 @@
 
 Most urgent first. Line numbers are as of commit 26ec74e.
 
-- Revoke the Apple app-specific password in `.env` and delete the file.
-  It's a real 19-character value in a file anyone on the Mac can read (mode 644). Nothing reads it any more, since notarization uses the `KarabinerKeyboard` keychain profile. It was never committed.
-
-- Make the updater safe. A broken updater can't be fixed by a later release.
-  - Intel Macs can get the arm64 build. Any failure of the HEAD check for `KarabinerKeyboard-intel.zip` (timeout, 403/429, 5xx) falls back to `KarabinerKeyboard.zip`, which is the arm64 copy (`src/versions/updates.py:117-134`, `karabinerkeyboard/publish.py:41`). `update.sh` then replaces the working app with one that won't launch. Fall back only on a 404 and only on arm; better, pick the asset by name from the release JSON.
-  - Nothing checks the download before installing it. Run `codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "GD76CFHAZT"'` and `spctl --assess`, and check `CFBundleShortVersionString` and `lipo -archs`, as `publish._verify_zip` already does at publish time. Unverified: files fetched with `requests` get no quarantine flag, so Gatekeeper never checks them.
-  - Any update failure quits the app with no message. Every failure branch in `updates.py` sets the done flag, which `UpdateView.draw_updates` (`src/versions/update_view.py:40`) and `src/views/help_view.py:24` turn into `sys.exit(0)`. Dev runs quit too. Use states (idle / checking / available / downloading / failed / ready) and show Retry/Close on failure.
-  - Use one shared `Updater`, owned by `ContentPanel`. Today the banner and Help's "Update" link each start their own thread with their own done flag, so two installs can run at once, and each makes its own GitHub API call on every launch.
-  - `src/versions/update.sh`:
-    - `grep '[K]arabinerKeyboard'` matches any process with that text, such as an editor open on this repo, so it can wait forever. Pass the app's PID and loop on `kill -0` with a time limit.
-    - Add `set -euo pipefail` and log to `update.log`.
-    - Pass the full bundle path; the hard-coded `KarabinerKeyboard.app` misses a renamed copy.
-    - Swap through `.new` / `.old` with rollback. A partly failed `rm` currently leaves the new app nested inside the old one.
-    - Detect `/AppTranslocation/` and tell the user to move the app to /Applications.
-  - The fixed `/tmp/KarabinerKeyboard.zip` and `/tmp/KarabinerKeyboard.app` paths, plus `unzip -o`, merge with leftovers from an earlier update. Use `tempfile.mkdtemp()`, download to a `.part` file, extract with `ditto -x -k`, and clean up on every exit path.
-  - `requests.get` has no timeout (`updates.py:44`, `:69`). There's no progress or cancel, and the non-daemon threads keep the process alive after the window closes.
-  - The version check fails silently. Offline or rate-limited gives a `TypeError` on `None` (`updates.py:82`); tags like `v0.2.0` or `0.2.0-rc1` give a `ValueError` (`version_compare.py:3`); a normalized tag (`0.02.0` → `0.2.0`) builds a URL that 404s (`updates.py:113`; keep the raw `tag_name`). Set `latest_version = None` in `UpdateView.__init__`.
-  - `track_event("update_completed")` (`updates.py:190`) is sent before the install starts, and the exit probably kills it.
-  - Dead code: `get_releases_since_version` (`updates.py:52`).
+- Revoke the Apple app-specific password that was in `.env` (account.apple.com → App-Specific Passwords).
+  `.env` is deleted, and notarization uses the `KarabinerKeyboard` keychain profile.
 
 - Write `karabiner.json` and `default.yaml` safely, and check the rule before writing it.
   - Both are rewritten in place (`src/logic/merge_kb_config.py:61-62`, `src/logic/yaml_config.py:35-36`), so a crash mid-write truncates them. `karabiner.json` holds every profile and rule, not just ours. Write to a temp file in the same folder, fsync, then `os.replace`; resolve symlinks first; keep the file mode (0600); keep a rolling backup.
