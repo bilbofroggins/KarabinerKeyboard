@@ -213,6 +213,60 @@ def test_bad_key_settings_are_left_out_and_the_original_kept(base_dir):
     assert "layer 'two' (not a layer number)" in notice.detail
 
 
+def test_old_key_names_are_renamed_in_memory_and_saved_later(base_dir):
+    from src.logic.notices import notices
+    (base_dir / 'keyboards').mkdir()
+    path = base_dir / 'keyboards' / 'default.yaml'
+    original = yaml.safe_dump({'name': 'Default', 'layout': 'mac-ansi', 'layers': {
+        0: {
+            'delete': {'type': 'single', 'data': 'left_shift + keypad_divide'},
+            'pause_break,j': {'type': 'multi', 'data': ['num_lock', 'a']},
+            'caps_lock': {'type': 'layer|LT', 'data': '1|left_command + keypad_add'},
+            'f13': {'type': 'shell', 'data': 'echo delete'},
+            'f14': {'type': 'conditional', 'data': 'delete'},
+            'a': {'type': 'single', 'data': 'b'},
+        },
+        1: {},
+    }})
+    path.write_text(original)
+
+    keyboards.keyboard_manager()
+    editor = YAML_Config()
+    assert editor.data['layers'][0] == {
+        'delete_forward': {'type': 'single', 'data': 'left_shift + keypad_slash'},
+        'pause,j': {'type': 'multi', 'data': ['keypad_num_lock', 'a']},
+        'caps_lock': {'type': 'layer|LT', 'data': '1|left_command + keypad_plus'},
+        'f13': {'type': 'shell', 'data': 'echo delete'},  # a command, not key codes
+        'f14': {'type': 'conditional', 'data': 'delete'},  # a variable name
+        'a': {'type': 'single', 'data': 'b'},
+    }
+    assert path.read_text() == original  # opening a keyboard doesn't rewrite it
+    assert notices.current() is None
+
+    editor.save(0, 'a', 'single', 'c')
+    saved = read(path)['layers'][0]
+    assert 'delete_forward' in saved and 'delete' not in saved
+
+
+def test_old_key_name_also_set_under_its_new_name_is_left_out(base_dir):
+    from src.logic.notices import notices
+    (base_dir / 'keyboards').mkdir()
+    path = base_dir / 'keyboards' / 'default.yaml'
+    original = yaml.safe_dump({'name': 'Default', 'layout': 'mac-ansi', 'layers': {0: {
+        'delete': {'type': 'single', 'data': 'a'},
+        'delete_forward': {'type': 'single', 'data': 'b'},
+    }}})
+    path.write_text(original)
+
+    keyboards.keyboard_manager()
+    assert YAML_Config().data['layers'][0] == {'delete_forward': {'type': 'single', 'data': 'b'}}
+    assert (base_dir / 'keyboards' / 'default.yaml.broken').read_text() == original
+    notice = notices.current()
+    assert notice is not None
+    assert ('Default layer, key delete (an old name for delete_forward, which is also set)'
+            in notice.detail)
+
+
 def test_renaming_an_unreadable_keyboard_that_is_not_open_leaves_it_alone(base_dir):
     manager = keyboards.keyboard_manager()
     other = base_dir / 'keyboards' / 'other.yaml'

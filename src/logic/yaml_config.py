@@ -62,8 +62,14 @@ class YAML_Config:
         Never raises. A file that can't be read is moved aside and the
         keyboard opens empty; settings with the wrong shape are left out and
         a copy of the file is kept. Both are shown in the error banner.
+        Old key names are renamed in memory only; the file is updated the
+        next time the keyboard is saved.
         """
-        from src.logic.keyboards import clean_layers, normalize_keyboard_data
+        from src.logic.keyboards import (
+            clean_layers,
+            normalize_keyboard_data,
+            rename_legacy_key_codes,
+        )
         self.path = path
         self.save_blocked = False
         self._clear_caches()
@@ -78,6 +84,11 @@ class YAML_Config:
             self._set_aside_unreadable(file_id, e)
         self.data = normalize_keyboard_data(data, file_id)
         dropped = clean_layers(self.data)
+        renamed, clashes = rename_legacy_key_codes(self.data)
+        dropped += clashes
+        if renamed:
+            logger.info("Keyboard '%s': renamed old key names in %d key setting(s); "
+                        "the file is updated on the next save", file_id, renamed)
         if dropped:
             self._keep_copy_of_dropped(dropped)
         if (data is None or dropped) and not self.save_blocked:

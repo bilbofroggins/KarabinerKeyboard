@@ -2,15 +2,6 @@
 
 Most urgent first. Line numbers are as of commit 26ec74e.
 
-- Revoke the Apple app-specific password that was in `.env` (account.apple.com → App-Specific Passwords).
-  `.env` is deleted, and notarization uses the `KarabinerKeyboard` keychain profile.
-
-- Fix Karabiner key names and unknown-key crashes. worktree-multkeyboards has uncommitted work on this; check there first.
-  - 8 names in `src/logic/key_mappings.py:83-106` aren't Karabiner key codes: `delete`, `pause_break`, `num_lock`, and `keypad_divide/multiply/subtract/add/decimal`. The correct names are `delete_forward`, `pause`, `keypad_num_lock`, and `keypad_slash/asterisk/hyphen/plus/period`. Karabiner drops each binding that uses them. Existing YAML needs a migration.
-  - Keypad Enter is labelled `keypad_=` (`key_mappings.py:201`).
-  - A key name in the YAML that isn't in the raylib table crashes drawing on every frame (`src/views/key_view.py:191-224`). Fall back to showing the raw name.
-  - Add a test that every key name is in Karabiner's list (`/Applications/Karabiner-Elements.app/Contents/Resources/simple_modifications.json`).
-
 - Stop the editor from losing bindings.
   - Saving a key drops its `if` condition and `app` list (`src/logic/yaml_config.py:51`). Update `type` and `data` on the existing entry instead of replacing it.
   - Confirm with nothing entered saves `multi: []`, which disables the key (`keybind_section_view.py:24`). On the Layer tab it deletes the existing binding, because that tab's state only loads when it's the visible tab (`layer_section_view.py:28-32`, `edit_view.py:56-60`). Disable Confirm when nothing is entered.
@@ -41,7 +32,7 @@ Most urgent first. Line numbers are as of commit 26ec74e.
 
 - Tests, type checking and dev docs.
   - `uv run python src/main.py` (`AGENTS.md:7`, `DEVELOPMENT.md:263-264`) fails to import `src`. `src/window.py:15` imports `config` instead of `src.config`, which creates two separate config objects. Use `src.*` everywhere and run with `python -m src.main`.
-  - pytest isn't in the dev extra, so `task test` runs Homebrew's pytest, which has no raylib. Make it `uv run --locked --extra dev pytest`. Add golden YAML→JSON tests, plus a test that merging leaves other rules and profiles byte-for-byte unchanged. worktree-multkeyboards adds a `tests/` folder.
+  - pytest isn't in the dev extra, so `task test` runs Homebrew's pytest, which has no raylib. Make it `uv run --locked --extra dev pytest`. Add golden YAML→JSON tests, plus a test that merging leaves other rules and profiles byte-for-byte unchanged.
   - `pyrightconfig.json` uses setting names pyright ignores and points at a Poetry venv that no longer exists. Use `{"venvPath": ".", "venv": ".venv", "pythonVersion": "3.11", "extraPaths": ["src"]}`.
   - There's no CI.
 
@@ -56,6 +47,7 @@ Most urgent first. Line numbers are as of commit 26ec74e.
     - `macho_archs` ignores lipo failures.
     - Nothing checks for an up-to-date `main` before the 20-minute notarize.
     - `release` can only bump the patch number.
+  - Later: stop uploading `KarabinerKeyboard.zip` (`LEGACY_ZIP` in `karabinerkeyboard/publish.py`) once Intel copies of 0.1.11–0.1.13 have updated. Their updater falls back to that file, which is the arm64 build, if its check for the `-intel` zip fails. The updater since 0.1.14 never gives it to an Intel Mac. Dropping it means apps up to 0.1.10 can only be updated by hand.
 
 - Disclose telemetry and add an opt-out.
   `track_event("app_launch")` (`src/main.py:47-48`) runs on every launch. It sends a persistent anonymous ID (`~/.config/karabiner_keyboard/.analytics_id`), the architecture, macOS version and app version to a Google Apps Script URL (`src/config.py:38`), which also sees the IP address. The README and the site don't mention it, and it can only be turned off by editing the source. Add a note, a toggle in Help, and an environment variable such as `KBK_NO_TELEMETRY`.

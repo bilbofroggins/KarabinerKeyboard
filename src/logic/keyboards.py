@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import yaml
 
 from src.config import config
+from src.logic.key_codes import canonical_key_code
 from src.logic.layouts import DEFAULT_LAYOUT_ID
 from src.logic.notices import describe_os_error, notices
 from src.logic.safe_write import write_yaml
@@ -96,8 +97,11 @@ def layer_label(layer: int) -> str:
 
 def binding_label(layer: int, key: object) -> str:
     """'Layer 1, key j' or 'Default layer, key j + k' (a chord)."""
-    keys = ' + '.join(part.strip() for part in str(key).split(','))
-    return f"{layer_label(layer)}, key {keys}"
+    return f"{layer_label(layer)}, key {_key_text(key)}"
+
+
+def _key_text(key: object) -> str:
+    return ' + '.join(part.strip() for part in str(key).split(','))
 
 
 def _binding_problem(key: object, value: object) -> str | None:
@@ -155,6 +159,61 @@ def clean_layers(data: dict) -> list[str]:
         layers[0] = {}
     data['layers'] = dict(sorted(layers.items()))
     return dropped
+
+
+# Binding types whose data holds key codes, as 'left_shift + a' or, for
+# layer keys, '1|left_shift + a'. Other types hold a command or a variable name.
+_KEY_CODE_TYPES = ('single', 'multi', 'layer|LT', 'layer|TO')
+
+
+def _rename_codes(text: str, separator: str) -> str:
+    parts = text.split(separator)
+    renamed = [canonical_key_code(part.strip()) for part in parts]
+    if renamed == [part.strip() for part in parts]:
+        return text  # keep the original spacing when nothing changes
+    return separator.join(renamed)
+
+
+def _rename_codes_in_data(key_type: str, value: object) -> object:
+    if key_type not in _KEY_CODE_TYPES:
+        return value
+    if isinstance(value, list):
+        return [_rename_codes(item, ' + ') if isinstance(item, str) else item
+                for item in value]
+    if not isinstance(value, str):
+        return value
+    if key_type.startswith('layer|'):
+        layer, bar, tap = value.partition('|')
+        return layer + bar + _rename_codes(tap, ' + ') if bar else value
+    return _rename_codes(value, ' + ')
+
+
+def rename_legacy_key_codes(data: dict) -> tuple[int, list[str]]:
+    """Rename key codes saved by versions up to 0.1.12 (e.g. 'delete',
+    'keypad_divide') to the ones Karabiner accepts, in place.
+
+    Run after clean_layers. Renames key names and the keys a binding sends.
+    If a layer also binds the new name, that binding is kept and the old one
+    is removed. Returns the number of bindings renamed and a description of
+    each one removed.
+    """
+    renamed = 0
+    dropped: list[str] = []
+    for number, keys in data['layers'].items():
+        new_keys = {}
+        for key, value in keys.items():
+            new_key = _rename_codes(key, ',')
+            new_data = _rename_codes_in_data(value['type'], value['data'])
+            if new_key != key and new_key in keys:
+                dropped.append(f"{binding_label(number, key)} (an old name for "
+                               f"{_key_text(new_key)}, which is also set)")
+                continue
+            if new_key != key or new_data != value['data']:
+                renamed += 1
+                value['data'] = new_data
+            new_keys[new_key] = value
+        data['layers'][number] = new_keys
+    return renamed, dropped
 
 
 _manager: 'KeyboardManager | None' = None
