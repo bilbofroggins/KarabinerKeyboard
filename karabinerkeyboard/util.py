@@ -57,7 +57,12 @@ def macho_files(root: Path) -> Iterator[Path]:
 
 def macho_archs(path: Path) -> list[str]:
     """CPU architectures contained in a Mach-O file, e.g. ['x86_64']."""
-    out = subprocess.run(['lipo', '-archs', str(path)], capture_output=True, text=True)
+    try:
+        out = subprocess.run(['lipo', '-archs', str(path)], capture_output=True, text=True)
+    except OSError as e:
+        raise BuildError(f"Could not run lipo: {e}") from e
+    if out.returncode != 0:
+        raise BuildError(f"lipo cannot read {path}: {(out.stderr or out.stdout).strip()}")
     return out.stdout.split()
 
 

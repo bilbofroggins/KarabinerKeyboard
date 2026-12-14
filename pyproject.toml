@@ -1,6 +1,7 @@
 [project]
 name = "karabinerkeyboard"
-version = "0.1.0"
+# The app's version, read from src/versions/version.py (see tool.setuptools.dynamic).
+dynamic = ["version"]
 description = ""
 authors = [{name = "Patrick Cunniff", email = "pjcfifa@gmail.com"}]
 readme = "README.md"
@@ -12,8 +13,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = [
+# Installed only in the .venv-build-<arch> environments that build the app.
+build = [
   "pyinstaller>=6.3.0",
+]
+dev = [
   "pyright>=1.1.414",
   "pytest>=8.0",
 ]
@@ -28,6 +32,13 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["karabinerkeyboard"]  # Must specify packages
 include-package-data = true
+
+[tool.setuptools.dynamic]
+version = {attr = "src.versions.version.__version__"}
+
+[tool.uv]
+# Reinstall the project (and so update its version) when the app version changes.
+cache-keys = [{file = "pyproject.toml"}, {file = "src/versions/version.py"}]
 
 [tool.setuptools.package-data]
 karabinerkeyboard = ["*.yaml", "*.json"]  # Must specify data files

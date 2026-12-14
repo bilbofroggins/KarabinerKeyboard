@@ -31,15 +31,19 @@ from pathlib import Path
 import requests
 
 from src.analytics import track_event
+from src.app_identity import (
+    APP_NAME,
+    BUNDLE_ID,
+    LEGACY_ZIP,
+    RELEASE_ZIPS,
+    REPO,
+    TEAM_ID,
+)
 from src.config import config
 from src.versions.version import __version__
 
 logger = logging.getLogger(__name__)
 
-REPO = 'bilbofroggins/KarabinerKeyboard'
-APP_NAME = 'KarabinerKeyboard'
-BUNDLE_ID = 'com.patcunniff.karabinerkeyboard'
-TEAM_ID = 'GD76CFHAZT'
 # Signed with our Developer ID; the same terms as the app's designated requirement.
 SIGNING_REQUIREMENT = (
     f'identifier "{BUNDLE_ID}" and anchor apple generic'
@@ -47,9 +51,6 @@ SIGNING_REQUIREMENT = (
     ' and certificate leaf[field.1.2.840.113635.100.6.1.13]'
     f' and certificate leaf[subject.OU] = "{TEAM_ID}"'
 )
-# Release assets by architecture (see karabinerkeyboard/publish.py).
-ASSETS = {'arm64': f'{APP_NAME}-arm.zip', 'x86_64': f'{APP_NAME}-intel.zip'}
-LEGACY_ASSET = f'{APP_NAME}.zip'  # an arm64 copy, for updaters older than 0.1.11
 HTTP_TIMEOUT = (10, 30)  # connect, read (seconds)
 TOOL_TIMEOUT = 120  # seconds for codesign, spctl and ditto
 
@@ -123,13 +124,13 @@ def machine() -> str:
 def pick_asset(assets: list[dict], arch: str) -> dict:
     """The release asset built for arch; never another architecture's build."""
     by_name = {a.get('name'): a for a in assets}
-    wanted = ASSETS.get(arch)
+    wanted = RELEASE_ZIPS.get(arch)
     if wanted is None:
         raise UpdateError(f"No builds for this Mac's architecture ({arch})")
     if wanted in by_name:
         return by_name[wanted]
-    if arch == 'arm64' and LEGACY_ASSET in by_name:
-        return by_name[LEGACY_ASSET]
+    if arch == 'arm64' and LEGACY_ZIP in by_name:
+        return by_name[LEGACY_ZIP]
     kind = 'Intel' if arch == 'x86_64' else 'Apple Silicon'
     raise UpdateError(f"This release has no {kind} build")
 

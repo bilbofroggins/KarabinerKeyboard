@@ -1,8 +1,9 @@
 """Record what `task release` built, and publish it as a GitHub release.
 
-`task release` calls check_clean_tree() before it bumps the version and
-write_record() once the zips are notarized. The record (dist/release.json)
-holds the version, the commit the zips were built from and their SHA-256.
+`task release` calls check_release_branch() and check_clean_tree() before it
+bumps the version, and write_record() once the zips are notarized. The record
+(dist/release.json) holds the version, the commit the zips were built from and
+their SHA-256.
 
 `task publish` calls publish(), which checks everything before it sends
 anything to GitHub:
@@ -34,11 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from karabinerkeyboard.util import BuildError, run, version_in
+from src.app_identity import APP_NAME, LEGACY_ZIP
 
-APP_NAME = 'KarabinerKeyboard'
-# Apps up to 0.1.10 (before Intel support) download this name; they only ran
-# on Apple Silicon, so it gets a copy of the arm64 zip.
-LEGACY_ZIP = f'{APP_NAME}.zip'
 # Documentation never goes into the app, so it may differ between build and tag.
 NOT_BUILT = ':(exclude)*.md'
 TOOLS = ('git', 'gh', 'unzip', 'plutil', 'lipo', 'codesign', 'xcrun', 'spctl')
@@ -57,6 +55,29 @@ class Project:
 
 # ------------------------------------------------------------------ task release
 
+def check_release_branch(project: Project) -> None:
+    """BuildError unless HEAD is on project.branch and has everything in origin's copy.
+
+    task publish needs the release commit on origin/<branch>, so a release
+    built on another branch, or behind origin, could only be thrown away after
+    notarizing it.
+    """
+    branch = _out(['git', 'branch', '--show-current'])
+    if branch != project.branch:
+        raise BuildError(f"Releases are built from {project.branch}, but you are on "
+                         f"{branch or 'a detached HEAD'}; `git switch {project.branch}` first")
+    _check_origin(project.repo)
+    _out(['git', 'fetch', '--quiet', 'origin', project.branch])
+    upstream = f'origin/{project.branch}'
+    contained = subprocess.run(['git', 'merge-base', '--is-ancestor', upstream, 'HEAD']
+                               ).returncode
+    if contained == 1:
+        raise BuildError(f"{upstream} has commits that HEAD does not; `git pull` and run "
+                         "task release again")
+    if contained != 0:
+        raise BuildError(f"Could not check whether HEAD has everything in {upstream}")
+
+
 def check_clean_tree() -> str:
     """Return HEAD's sha; BuildError if the build would pick up uncommitted work."""
     dirty = _dirty_files()
@@ -69,8 +90,12 @@ def check_clean_tree() -> str:
     return _out(['git', 'rev-parse', 'HEAD'])
 
 
-def write_record(project: Project, version: str, commit: str) -> None:
-    """Save what was built, after checking nothing else changed during the build."""
+def write_record(project: Project, version: str, commit: str, zips: dict[str, Path]) -> None:
+    """Save what was built, after checking nothing else changed during the build.
+
+    zips are the finished zips by arch, before they are moved to project.zips;
+    the record names the final paths.
+    """
     expected = [f" M {project.version_file.as_posix()}"]
     dirty = _dirty_files()
     if dirty != expected:
@@ -79,11 +104,14 @@ def write_record(project: Project, version: str, commit: str) -> None:
     record = {
         'version': version,
         'commit': commit,
-        'zips': {arch: {'file': str(path), 'sha256': _sha256(path)}
+        'zips': {arch: {'file': str(path), 'sha256': _sha256(zips[arch])}
                  for arch, path in project.zips.items()},
     }
-    project.record.parent.mkdir(parents=True, exist_ok=True)
-    project.record.write_text(json.dumps(record, indent=2) + '\n')
+    try:
+        project.record.parent.mkdir(parents=True, exist_ok=True)
+        project.record.write_text(json.dumps(record, indent=2) + '\n')
+    except OSError as e:
+        raise BuildError(f"Could not write {project.record}: {e}") from e
 
 
 def _dirty_files() -> list[str]:

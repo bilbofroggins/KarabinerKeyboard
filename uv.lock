@@ -126,7 +126,6 @@ wheels = [
 
 [[package]]
 name = "karabinerkeyboard"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "pyyaml" },
@@ -135,22 +134,24 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-dev = [
+build = [
     { name = "pyinstaller" },
+]
+dev = [
     { name = "pyright" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "pyinstaller", marker = "extra == 'dev'", specifier = ">=6.3.0" },
+    { name = "pyinstaller", marker = "extra == 'build'", specifier = ">=6.3.0" },
     { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.414" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "raylib", specifier = ">=5.5.0.1" },
     { name = "requests", specifier = ">=2.32.3" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["build", "dev"]
 
 [[package]]
 name = "macholib"

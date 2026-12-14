@@ -85,8 +85,10 @@ task smoke-intel    # the same for the Intel build, under Rosetta
 
 Test builds keep the version number in `src/versions/version.py` as it is,
 and are ad-hoc signed and not notarized, so they are for running on your own
-Mac. The Intel build uses a separate `.venv-x86_64` with an x86_64 Python that
-uv downloads the first time; on Apple Silicon it needs Rosetta 2.
+Mac. Every build, test or release, runs in its own `.venv-build-arm64` or
+`.venv-build-x86_64`, made from `uv.lock` with the exact Python in
+`.python-version`, which uv downloads the first time. Your `.venv` is not used.
+On Apple Silicon the Intel build needs Rosetta 2.
 
 ### Releasing (maintainers)
 Releases are signed with a Developer ID certificate and notarized by Apple.
@@ -104,9 +106,14 @@ task publish        # create the GitHub release and upload the zips
 task notarize       # or: sign, notarize and zip test builds already in dist/
 ```
 
-`task release` only runs on a clean working tree (`*.md` files excepted;
-`git stash --include-untracked` anything else), so the zips match a commit. It
-puts the old version number back if any step fails. It leaves
+`task release` adds 1 to the last number (0.1.13 to 0.1.14);
+`task release -- minor` gives 0.2.0 and `task release -- major` gives 1.0.0.
+It only runs on `main` with everything from `origin/main` pulled, and on a
+clean working tree (`*.md` files excepted; `git stash --include-untracked`
+anything else), so the zips match a commit that can be pushed. After signing
+it launches each app, offline, to check it starts with the hardened runtime
+that signing turns on, before sending anything to Apple. It puts the old
+version number back if any step fails. It leaves
 `KarabinerKeyboard-arm.zip` and `KarabinerKeyboard-intel.zip` in the repository
 root (the in-app updater downloads those names) and records the commit and the
 zips' checksums in `dist/release.json`.
@@ -119,6 +126,7 @@ release notes (prefilled with the commit subjects since the last release), asks
 for confirmation and creates the release, tagged with the bare version number
 (e.g. `0.1.12`) and marked Latest. To use a
 different certificate or keychain profile, set `KK_SIGN_IDENTITY` and
-`KK_NOTARY_PROFILE` (plus `TEAM_ID=` and `NOTARY_PROFILE=` for
-`task setup-notary`).
+`KK_NOTARY_PROFILE` (the latter for `task setup-notary` too). The team ID, app
+name, bundle ID and GitHub repository are in `src/app_identity.py`, which the
+app's updater also uses.
 

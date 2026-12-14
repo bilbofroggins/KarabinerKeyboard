@@ -1,10 +1,9 @@
 version: '3'
 
 vars:
-  # PyInstaller is in the optional `dev` extra; --extra dev installs it.
-  BUNDLE: uv run --extra dev bundle-app
-  NOTARY_PROFILE: KarabinerKeyboard
-  TEAM_ID: GD76CFHAZT
+  # The build tools need only the standard library. They run PyInstaller in
+  # .venv-build-<arch>, which they keep in sync with uv.lock themselves.
+  BUNDLE: uv run --locked bundle-app
 
 tasks:
   run:
@@ -65,19 +64,24 @@ tasks:
   # Distribution
 
   notarize:
-    desc: Sign, notarize, staple and zip the apps already in dist/
+    desc: Sign, smoke-test, notarize, staple and zip the apps already in dist/
     cmds:
       - '{{.BUNDLE}} notarize'
 
   release:
     desc: Bump version, build both archs, notarize, zip (reverts on failure)
     summary: |
-      Needs a clean working tree (*.md files excepted), so the zips match
-      a commit. Bumps src/versions/version.py, builds arm64 and x86_64,
-      signs, notarizes and zips them, and records the commit and the zip
-      checksums in dist/release.json for task publish.
+      Usage: task release              0.1.13 -> 0.1.14
+             task release -- minor     0.1.13 -> 0.2.0
+             task release -- major     0.1.13 -> 1.0.0
+
+      Needs main, with everything on origin/main, and a clean working tree
+      (*.md files excepted), so the zips match a commit. Bumps
+      src/versions/version.py, builds arm64 and x86_64, signs both and
+      checks each starts, then notarizes and zips them, and records the
+      commit and the zip checksums in dist/release.json for task publish.
     cmds:
-      - '{{.BUNDLE}} release'
+      - '{{.BUNDLE}} release {{.CLI_ARGS}}'
 
   publish:
     desc: Upload the release zips to a new GitHub release
@@ -98,13 +102,12 @@ tasks:
       Usage: task setup-notary APPLE_ID=you@example.com
 
       Stores your Apple ID and an app-specific password in the keychain
-      as notarytool profile "{{.NOTARY_PROFILE}}", which task notarize
-      and task release use. notarytool prompts for the password. Make
-      one at https://account.apple.com under Sign-In and Security.
+      as the notarytool profile that task notarize and task release use
+      (KarabinerKeyboard, or $KK_NOTARY_PROFILE). notarytool prompts for
+      the password. Make one at https://account.apple.com under Sign-In
+      and Security.
     interactive: true
     requires:
       vars: [APPLE_ID]
     cmds:
-      - >-
-        xcrun notarytool store-credentials "{{.NOTARY_PROFILE}}"
-        --apple-id "{{.APPLE_ID}}" --team-id "{{.TEAM_ID}}"
+      - '{{.BUNDLE}} setup-notary --apple-id "{{.APPLE_ID}}"'

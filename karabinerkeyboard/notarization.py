@@ -38,7 +38,7 @@ def check_notary_profile(profile: str) -> None:
             f"Notarization credentials '{profile}' are not usable: "
             f"{detail[0] if detail else 'unknown error'}\n"
             "Save them to your keychain once with:\n"
-            f"    task setup-notary APPLE_ID=you@example.com NOTARY_PROFILE={profile}"
+            f"    KK_NOTARY_PROFILE={profile} task setup-notary APPLE_ID=you@example.com"
         )
 
 
@@ -57,6 +57,11 @@ def sign_app(app: Path, identity: str) -> None:
     for path in nested:
         _codesign(path, identity, quiet=True)
     _codesign(app, identity)
+    verify_signature(app)
+
+
+def verify_signature(app: Path) -> None:
+    """BuildError unless every file in the bundle still matches its signature."""
     run(['codesign', '--verify', '--deep', '--strict', '--verbose=2', app])
 
 

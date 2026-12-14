@@ -13,18 +13,9 @@ Most urgent first. Line numbers are as of commit 26ec74e.
   - `json.dump` escapes non-ASCII characters; use `ensure_ascii=False`.
   - `tests/golden/*.json` record what the merge makes today. After these changes, run `task golden` and check the diff.
 
-- Release tooling.
-  - `task release` never launches the app it ships. `task smoke` tests only the ad-hoc build, which has no hardened runtime. Smoke-test each signed app in `cmd_release` after notarizing.
-  - The two architectures use different toolchains. The arm64 build uses the dev `.venv` (`uv run --extra dev`, not locked or exact): Python 3.11.11, OpenSSL 3.0.16, plus `pyobjc-*` and `rumps`, which aren't in `uv.lock`. Intel gets a fresh locked 3.11.18 with OpenSSL 3.5.10. Add a `.python-version` and build both with `uv sync --locked --exact`.
-  - If `write_record` fails, the zips have already been moved to the repo root, contrary to the `sign_notarize_zip_all` docstring. Write the record first, or fix the docstring.
-  - raylib's arm64 wheel is tagged macOS 15, but the app claims macOS 11. Untested on 11-14.
-  - Minor:
-    - Constants are duplicated: TEAM_ID, APP_NAME and the version regex.
-    - `pyproject.toml` says version 0.1.0.
-    - `macho_archs` ignores lipo failures.
-    - Nothing checks for an up-to-date `main` before the 20-minute notarize.
-    - `release` can only bump the patch number.
-  - Later: stop uploading `KarabinerKeyboard.zip` (`LEGACY_ZIP` in `karabinerkeyboard/publish.py`) once Intel copies of 0.1.11–0.1.13 have updated. Their updater falls back to that file, which is the arm64 build, if its check for the `-intel` zip fails. The updater since 0.1.14 never gives it to an Intel Mac. Dropping it means apps up to 0.1.10 can only be updated by hand.
+- Releases, later.
+  - The app has never run on macOS 11-14. raylib's arm64 wheel is tagged macOS 15, but every binary in the app declares macOS 11.0 (arm64) or 10.15 (x86_64) in its load commands, raylib's included, and the build checks that. Only a run on an older macOS is missing.
+  - Stop uploading `KarabinerKeyboard.zip` (`LEGACY_ZIP` in `src/app_identity.py`) once Intel copies of 0.1.11–0.1.13 have updated. Their updater falls back to that file, which is the arm64 build, if its check for the `-intel` zip fails. The updater since 0.1.14 never gives it to an Intel Mac. Dropping it means apps up to 0.1.10 can only be updated by hand.
 
 - Disclose telemetry and add an opt-out.
   `track_event("app_launch")` (`src/main.py:47-48`) runs on every launch. It sends a persistent anonymous ID (`~/.config/karabiner_keyboard/.analytics_id`), the architecture, macOS version and app version to a Google Apps Script URL (`src/config.py:38`), which also sees the IP address. The README and the site don't mention it, and it can only be turned off by editing the source. Add a note, a toggle in Help, and an environment variable such as `KBK_NO_TELEMETRY`.
@@ -41,7 +32,7 @@ Most urgent first. Line numbers are as of commit 26ec74e.
   - `random.seed` is called on the global generator (`key_view.py:116`, `layer_colors.py:7`).
   - The app redraws at 60fps even when idle.
   - The special-character list is defined twice (`window.py:35-36`, `global_vars.py:3-4`).
-  - Style: the `key_overriddes` typo, wildcard imports, and a bare `except:` in `application.py:20`.
+  - Style: the `key_overriddes` typo and wildcard imports.
 
 - Repo hygiene.
   - The generated Hugo `karabinerkeyboardsite/public/` folder and `.hugo_build.lock` are committed, including orphan files.

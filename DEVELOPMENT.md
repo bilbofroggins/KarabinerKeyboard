@@ -368,7 +368,7 @@ task build-intel    # Test build for Intel (x86_64)
 task smoke          # Launch the test build offline, check it reaches its main loop
 task smoke-intel    # Same for the Intel build, under Rosetta
 task notarize       # Developer ID sign, notarize, staple, zip what is in dist/
-task release        # Bump version, build both archs, notarize, zip
+task release        # Bump version, build both archs, notarize, zip (-- minor / -- major)
 task publish        # After committing + pushing: GitHub release with both zips
 task setup-notary APPLE_ID=...   # Once per Mac: notarytool keychain profile
 ```
@@ -376,17 +376,41 @@ task setup-notary APPLE_ID=...   # Once per Mac: notarytool keychain profile
 Test builds leave `src/versions/version.py` alone and are ad-hoc signed.
 `task release` bumps the version first (the app reads it at runtime for update
 checks, so it must be set before PyInstaller runs) and restores the old number
-if any build, signing or notarization step fails. It refuses to start with
-uncommitted changes other than `*.md` files, and writes `dist/release.json`
-(version, commit, zip SHA-256s). `task publish` (`karabinerkeyboard/publish.py`)
+if any build, signing or notarization step fails. It refuses to start off
+`main`, behind `origin/main` or with uncommitted changes other than `*.md`
+files. It signs both apps and smoke-tests the signed copies before notarizing
+either: signing turns on the hardened runtime, whose library validation
+refuses to load a binary signed by another team (an ad-hoc test build would
+not notice). Once both zips are notarized it writes `dist/release.json`
+(version, commit, zip SHA-256s) and only then moves the zips to the
+repository root. `task publish` (`karabinerkeyboard/publish.py`)
 checks HEAD against that record (same commit plus only the version bump, on
 `origin/main`) and the zips against their checksums before it calls
 `gh release create`.
 
-The build is defined by `KarabinerKeyboard.spec` (checked in; it reads the
-version from `src/versions/version.py` and the target arch from `-- --arch`).
+The build is defined by `KarabinerKeyboard.spec` (checked in; it imports the
+version from `src/versions/version.py`, the names from `src/app_identity.py`
+and takes the target arch from `-- --arch`). `src/app_identity.py` holds the
+app name, bundle ID, team ID, GitHub repository and release zip names for both
+the app's updater and the build tools, so keep it free of imports. The build
+tools import it from the repository root, which `karabinerkeyboard/__init__.py`
+puts on `sys.path`.
 `karabinerkeyboard/builder.py` runs it, then checks that every binary in the
 bundle has the right arch and does not need a newer macOS than
 `LSMinimumSystemVersion` (`MIN_MACOS` in the spec: 11.0 for arm64, 10.15 for
-x86_64). The x86_64 build runs under Rosetta from `.venv-x86_64`, which is
-synced from `uv.lock` on every build.
+x86_64).
+
+PyInstaller runs in `.venv-build-arm64` or `.venv-build-x86_64` (the latter
+under Rosetta), never in the dev `.venv`. Each build runs
+`uv sync --locked --extra build --managed-python` on it, so it holds the exact
+CPython in `.python-version` and exactly the packages in `uv.lock` plus
+PyInstaller (the `build` extra), and `uv sync` removes anything else. uv
+installs those interpreters in `.venv-build-python/`, not its shared directory,
+so no project picks up the x86_64 one by accident. `--managed-python` keeps out
+system interpreters such as Homebrew's, whose libraries need the macOS they
+were built on rather than the app's minimum. To move to a newer Python, change
+`.python-version` and rebuild; the build environments are recreated.
+
+`pyproject.toml` reads its version from `src/versions/version.py`, so there is
+only one version number. The project is reinstalled when that file changes
+(`cache-keys` under `[tool.uv]`).

@@ -7,12 +7,15 @@
 #
 # The app version comes from src/versions/version.py, so the bundle's
 # Info.plist always matches the version the in-app updater compares against.
+# The names come from src/app_identity.py, which the updater uses too.
 import argparse
-import re
+import sys
 from pathlib import Path
 
-APP_NAME = 'KarabinerKeyboard'
-BUNDLE_ID = 'com.patcunniff.karabinerkeyboard'
+root = Path(SPECPATH)  # noqa: F821 -- SPECPATH is defined by PyInstaller
+sys.path.insert(0, str(root))
+from src.app_identity import APP_NAME, BUNDLE_ID  # noqa: E402
+from src.versions.version import __version__ as version  # noqa: E402
 
 # Oldest macOS the app declares it supports (LSMinimumSystemVersion), per arch.
 # builder.py fails the build if a bundled binary needs a newer macOS than this.
@@ -24,17 +27,9 @@ parser = argparse.ArgumentParser(prog='KarabinerKeyboard.spec')
 parser.add_argument('--arch', choices=sorted(MIN_MACOS), required=True)
 options = parser.parse_args()
 
-root = Path(SPECPATH)  # noqa: F821 -- SPECPATH is defined by PyInstaller
-version_match = re.search(r"""__version__\s*=\s*['"]([^'"]+)['"]""",
-                          (root / 'src' / 'versions' / 'version.py').read_text())
-if not version_match:
-    raise SystemExit('No __version__ found in src/versions/version.py')
-version = version_match.group(1)
-
 a = Analysis(  # noqa: F821
     [str(root / 'src' / 'main.py')],
-    # The app imports both `src.logic...` (needs the repo root) and `window`
-    # (needs src/, which PyInstaller adds because main.py lives there).
+    # The app imports `src.<module>`, which needs the repo root.
     pathex=[str(root)],
     datas=[
         (str(root / 'src' / 'versions' / 'update.sh'), 'Scripts'),

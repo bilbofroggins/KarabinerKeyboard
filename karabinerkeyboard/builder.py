@@ -6,12 +6,16 @@ Entry point `bundle-app` (pyproject.toml), normally run through the Taskfile:
     task build-intel    test build for Intel (x86_64)
     task smoke          launch this Mac's test build offline and check it starts
     task smoke-intel    the same for the Intel build, under Rosetta
-    task notarize       sign, notarize, staple and zip what is already in dist/
-    task release        bump the version, build both archs, notarize and zip them
+    task notarize       sign, smoke-test, notarize, staple and zip what is already in dist/
+    task release        bump the version, build both archs, sign, smoke-test, notarize, zip
     task publish        upload the release zips to a new GitHub release (after pushing)
+    task setup-notary   save the notarization credentials in the keychain
 
-Test builds never change the version number and are only ad-hoc signed.
-`release` restores the old version number if any step fails.
+Every build, test or release, runs PyInstaller in .venv-build-<arch>: the exact
+CPython in .python-version and exactly the packages in uv.lock, whatever is
+installed in the dev .venv. Test builds never change the version number and
+are only ad-hoc signed. `release` restores the old version number if any step
+fails.
 
 Run from the repository root (the Taskfile does this).
 """
@@ -26,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from karabinerkeyboard import notarization, publish
@@ -39,19 +44,24 @@ from karabinerkeyboard.util import (
     version_in,
     version_tuple,
 )
+from src.app_identity import APP_NAME, RELEASE_ZIPS, REPO, TEAM_ID
 
-APP_NAME = 'KarabinerKeyboard'
 SPEC_FILE = Path('KarabinerKeyboard.spec')
 VERSION_FILE = Path('src/versions/version.py')
-UPDATES_FILE = Path('src/versions/updater.py')  # holds the repo the app updates from
+PYTHON_VERSION_FILE = Path('.python-version')  # exact CPython version for builds
 RELEASE_RECORD = Path('dist/release.json')  # what task release built, for task publish
 RELEASE_BRANCH = 'main'
 ARCHES = ('arm64', 'x86_64')
-# Release zip names; the in-app updater downloads KarabinerKeyboard-<suffix>.zip.
-ZIP_SUFFIX = {'arm64': 'arm', 'x86_64': 'intel'}
+# uv's name for each architecture in a Python request like cpython-3.11.18-macos-aarch64
+UV_ARCH = {'arm64': 'aarch64', 'x86_64': 'x86_64'}
+# Where uv installs the build interpreters (see build_venv).
+BUILD_PYTHONS = Path('.venv-build-python')
+# Which part of the version `release` increases.
+BUMPS = ('patch', 'minor', 'major')
 
-DEFAULT_SIGN_IDENTITY = 'Developer ID Application: Patrick Cunniff (GD76CFHAZT)'
+DEFAULT_SIGN_IDENTITY = f'Developer ID Application: Patrick Cunniff ({TEAM_ID})'
 DEFAULT_NOTARY_PROFILE = 'KarabinerKeyboard'
+SMOKE_TIMEOUT = 60  # seconds an app may take to reach its main loop
 
 # Lets the app run normally but blocks outbound network traffic, so a smoke
 # test sends no analytics and does not hit the GitHub update check.
@@ -74,13 +84,19 @@ def write_version(version: str) -> None:
     VERSION_FILE.write_text(text)
 
 
-def next_version(version: str) -> str:
-    """'0.1.12' -> '0.1.13'."""
-    parts = version.split('.')
-    if not parts[-1].isdigit():
-        raise BuildError(f"Cannot bump version {version!r}: last part is not a number")
-    parts[-1] = str(int(parts[-1]) + 1)
-    return '.'.join(parts)
+def next_version(version: str, bump: str = 'patch') -> str:
+    """'0.1.13' -> '0.1.14' (patch), '0.2.0' (minor) or '1.0.0' (major)."""
+    if bump not in BUMPS:
+        raise BuildError(f"Cannot bump the {bump!r} part; use one of {', '.join(BUMPS)}")
+    if not re.fullmatch(r'\d+(\.\d+)*', version):
+        raise BuildError(f"Cannot bump version {version!r}: it is not dotted numbers "
+                         "like 0.1.13")
+    numbers = [int(part) for part in version.split('.')]
+    numbers += [0] * (3 - len(numbers))  # '1.2' counts as 1.2.0
+    position = ('major', 'minor', 'patch').index(bump)
+    numbers[position] += 1
+    numbers[position + 1:] = [0] * (len(numbers) - position - 1)
+    return '.'.join(str(n) for n in numbers)
 
 
 # ------------------------------------------------------------------- architectures
@@ -105,58 +121,64 @@ def ensure_rosetta() -> None:
                          "softwareupdate --install-rosetta --agree-to-license")
 
 
-def python_machine(python: Path) -> str | None:
-    """What platform.machine() says inside that interpreter, or None if it will not run."""
+def python_info(python: Path) -> tuple[str, str] | None:
+    """(platform.machine(), Python version) inside that interpreter, or None if it will not run."""
+    code = 'import platform; print(platform.machine(), platform.python_version())'
     try:
-        out = subprocess.run([str(python), '-c', 'import platform; print(platform.machine())'],
-                             capture_output=True, text=True, timeout=60)
+        out = subprocess.run([str(python), '-c', code], capture_output=True, text=True,
+                             timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return out.stdout.strip() if out.returncode == 0 else None
+    fields = out.stdout.split()
+    return (fields[0], fields[1]) if out.returncode == 0 and len(fields) == 2 else None
 
 
-def python_for(arch: str) -> Path:
-    """Interpreter (with PyInstaller installed) that builds for arch."""
-    if arch == host_arch():
-        # The .venv that `uv run --extra dev` set up. uv can build it on an
-        # emulated interpreter if one is installed, which would produce the
-        # wrong app, so check.
-        if python_machine(Path(sys.executable)) != arch:
-            raise BuildError(
-                f"{sys.executable} is not an {arch} Python, so it cannot build for this Mac. "
-                f"Recreate the environment: rm -rf .venv && uv sync --extra dev "
-                f"--python cpython-{sys.version_info.major}.{sys.version_info.minor}-macos-{arch}")
-        return Path(sys.executable)
+def build_python_version() -> str:
+    """The exact CPython version every build uses, e.g. '3.11.18'."""
+    try:
+        version = PYTHON_VERSION_FILE.read_text().strip()
+    except OSError as e:
+        raise BuildError(f"Cannot read {PYTHON_VERSION_FILE}: {e}") from e
+    if not re.fullmatch(r'3\.\d+\.\d+', version):
+        raise BuildError(f"{PYTHON_VERSION_FILE} says {version!r}; builds need an exact "
+                         "CPython version like 3.11.18")
+    return version
+
+
+def build_venv(arch: str) -> Path:
+    """Create or refresh .venv-build-<arch> exactly from uv.lock; return its Python.
+
+    Runs `uv sync` every time, so the environment always holds the CPython in
+    .python-version and exactly the locked packages plus PyInstaller (`uv sync`
+    removes anything else). uv downloads the interpreters the first time.
+    """
     if arch == 'x86_64' and host_arch() == 'arm64':
         ensure_rosetta()
-        return sync_cross_venv(arch)
-    raise BuildError(f"Cannot build {arch} on a {host_arch()} Mac")
-
-
-def sync_cross_venv(arch: str) -> Path:
-    """Create or refresh .venv-<arch> from uv.lock, using a uv-managed CPython for arch.
-
-    Runs `uv sync` every time, so the cross-arch environment always matches the
-    lock file. uv downloads the interpreter the first time.
-    """
-    venv = Path(f'.venv-{arch}')
+    elif arch != host_arch():
+        raise BuildError(f"Cannot build {arch} on a {host_arch()} Mac")
+    wanted = (arch, build_python_version())
+    venv = Path(f'.venv-build-{arch}')
     python = venv / 'bin' / 'python'
-    if venv.exists() and python_machine(python) != arch:
-        print(f"Removing {venv}: its Python is missing, broken or not {arch}")
+    if venv.exists() and python_info(python) != wanted:
+        print(f"Removing {venv}: its Python is missing, broken, not {arch} or not {wanted[1]}")
         remove_tree(venv)
-    # Same minor Python version as the main environment.
-    request = f'cpython-{sys.version_info.major}.{sys.version_info.minor}-macos-{arch}'
+    request = f'cpython-{wanted[1]}-macos-{UV_ARCH[arch]}'
     env = {k: v for k, v in os.environ.items() if k != 'VIRTUAL_ENV'}
     env['UV_PROJECT_ENVIRONMENT'] = str(venv)
-    # Keep the foreign-arch interpreter out of uv's shared Python directory
-    # and out of ~/.local/bin. Otherwise uv can pick it (it may be the newest
-    # patch release) for the native .venv here and in every other project.
-    env['UV_PYTHON_INSTALL_DIR'] = str(Path(f'.venv-{arch}-python').resolve())
+    # Keep the build interpreters out of uv's shared Python directory and out
+    # of ~/.local/bin. Otherwise uv can pick the x86_64 one (it may be the
+    # newest patch release) for the dev .venv here and in every other project.
+    env['UV_PYTHON_INSTALL_DIR'] = str(BUILD_PYTHONS.resolve())
     env['UV_PYTHON_INSTALL_BIN'] = '0'
     uv = os.environ.get('UV') or shutil.which('uv') or 'uv'
-    run([uv, 'sync', '--locked', '--extra', 'dev', '--python', request], env=env)
-    if python_machine(python) != arch:
-        raise BuildError(f"{python} is not an {arch} interpreter after `uv sync`")
+    # --managed-python: never a system Python such as Homebrew's, whose
+    # libraries need the macOS it was built on, not the app's minimum.
+    run([uv, 'sync', '--locked', '--extra', 'build', '--managed-python', '--python', request],
+        env=env)
+    found = python_info(python)
+    if found != wanted:
+        raise BuildError(f"{python} is {found or 'not runnable'} after `uv sync`, "
+                         f"expected {wanted}")
     return python
 
 
@@ -182,7 +204,7 @@ def build(arch: str) -> Path:
         raise BuildError(f"{SPEC_FILE} not found; run this from the repository root")
     version = read_version()
     print(f"\n=== Building {APP_NAME} {version} for {arch} ===\n", flush=True)
-    python = python_for(arch)
+    python = build_venv(arch)
 
     dist, work = Path('dist') / arch, Path('build') / arch
     remove_tree(dist)
@@ -328,14 +350,27 @@ def credentials() -> tuple[str, str]:
 
 
 def release_zip(arch: str) -> Path:
-    return Path(f'{APP_NAME}-{ZIP_SUFFIX[arch]}.zip')
+    return Path(RELEASE_ZIPS[arch])
 
 
-def sign_notarize_zip(app: Path, arch: str, identity: str, profile: str,
-                      staging: Path) -> Path:
-    """Developer ID sign, notarize and staple app, then zip it into staging."""
-    print(f"\n=== Signing and notarizing {app} ===\n", flush=True)
+def sign_and_smoke_test(app: Path, arch: str, identity: str) -> None:
+    """Developer ID sign app, then check it still starts.
+
+    Signing turns on the hardened runtime, which can stop an app from loading
+    code that the ad-hoc signed test build loaded fine, so this tests the app
+    that ships rather than the one `task smoke` tests.
+    """
+    print(f"\n=== Signing and smoke-testing {app} ===\n", flush=True)
     notarization.sign_app(app, identity)
+    smoke_test(arch, SMOKE_TIMEOUT)
+    # Running it must not have changed the bundle: Apple and the in-app
+    # updater would reject the broken signature.
+    notarization.verify_signature(app)
+
+
+def notarize_and_zip(app: Path, arch: str, profile: str, staging: Path) -> Path:
+    """Notarize and staple a signed app, then zip it into staging."""
+    print(f"\n=== Notarizing {app} ===\n", flush=True)
     notarization.notarize_and_staple(app, profile)
     zip_path = staging / release_zip(arch).name
     # --norsrc --noextattr: no ._* AppleDouble entries. The in-app updater extracts
@@ -344,17 +379,27 @@ def sign_notarize_zip(app: Path, arch: str, identity: str, profile: str,
     return zip_path
 
 
-def sign_notarize_zip_all(apps: dict[str, Path], identity: str, profile: str) -> list[Path]:
-    """Sign, notarize and zip every app.
+def sign_notarize_zip_all(apps: dict[str, Path], identity: str, profile: str,
+                          before_move: Callable[[dict[str, Path]], None] | None = None,
+                          ) -> list[Path]:
+    """Sign and smoke-test every app, then notarize and zip them.
 
-    The zips are built in a staging folder and only moved to the repository root
-    once all of them succeeded, so a failure never leaves a partial or
-    mismatched set behind and older zips stay as they were.
+    All apps are signed and launched before the first goes to Apple, so a broken
+    one fails within minutes instead of after the others were notarized.
+
+    The zips are made in a staging folder. before_move gets their paths once
+    all of them exist (task release records their checksums), and only then
+    are they moved to the repository root. A failure before that leaves the
+    zips already there as they were.
     """
+    for arch, app in apps.items():
+        sign_and_smoke_test(app, arch, identity)
     try:
         with tempfile.TemporaryDirectory(prefix='zips-', dir='dist') as staging:
-            staged = {arch: sign_notarize_zip(app, arch, identity, profile, Path(staging))
+            staged = {arch: notarize_and_zip(app, arch, profile, Path(staging))
                       for arch, app in apps.items()}
+            if before_move is not None:
+                before_move(staged)
             for arch, path in staged.items():
                 os.replace(path, release_zip(arch))
     except OSError as e:
@@ -395,13 +440,14 @@ def cmd_release(args: argparse.Namespace) -> None:
     if host_arch() != 'arm64':
         raise BuildError("release builds arm64 and x86_64, which needs an Apple Silicon Mac")
     project = release_project()
-    # Both before touching the version number:
+    # All before touching the version number:
+    old = read_version()
+    new = next_version(old, args.bump)
+    publish.check_release_branch(project)
     commit = publish.check_clean_tree()
     identity, profile = credentials()
     project.record.unlink(missing_ok=True)
 
-    old = read_version()
-    new = next_version(old)
     # Closing the terminal (SIGHUP) or `kill` (SIGTERM) should roll back too, not
     # only Ctrl-C, so turn them into KeyboardInterrupt while the version is bumped.
     previous = {sig: signal.signal(sig, _interrupt) for sig in (signal.SIGTERM, signal.SIGHUP)}
@@ -409,10 +455,12 @@ def cmd_release(args: argparse.Namespace) -> None:
         write_version(new)
         print(f"Version {old} -> {new}")
         apps = {arch: build(arch) for arch in ARCHES}
-        zips = sign_notarize_zip_all(apps, identity, profile)
-        publish.write_record(project, new, commit)
+        zips = sign_notarize_zip_all(
+            apps, identity, profile,
+            before_move=lambda staged: publish.write_record(project, new, commit, staged))
     except BaseException:
         write_version(old)
+        project.record.unlink(missing_ok=True)
         print(f"\nRelease failed; {VERSION_FILE} restored to {old}", file=sys.stderr)
         raise
     finally:
@@ -423,17 +471,9 @@ def cmd_release(args: argparse.Namespace) -> None:
           "then task publish")
 
 
-def update_repo() -> str:
-    """The GitHub repo the in-app updater checks, from UPDATES_FILE."""
-    match = re.search(r"^REPO = '([\w.-]+/[\w.-]+)'$", UPDATES_FILE.read_text(), re.M)
-    if not match:
-        raise BuildError(f"Could not find `REPO = 'owner/name'` in {UPDATES_FILE}")
-    return match.group(1)
-
-
 def release_project() -> publish.Project:
     return publish.Project(
-        repo=update_repo(), branch=RELEASE_BRANCH, version_file=VERSION_FILE,
+        repo=REPO, branch=RELEASE_BRANCH, version_file=VERSION_FILE,
         record=RELEASE_RECORD, zips={arch: release_zip(arch) for arch in ARCHES},
         legacy_arch='arm64',
     )
@@ -441,6 +481,13 @@ def release_project() -> publish.Project:
 
 def cmd_publish(args: argparse.Namespace) -> None:
     publish.publish(release_project(), read_version())
+
+
+def cmd_setup_notary(args: argparse.Namespace) -> None:
+    profile = os.environ.get('KK_NOTARY_PROFILE', DEFAULT_NOTARY_PROFILE)
+    # notarytool asks for the app-specific password itself.
+    run(['xcrun', 'notarytool', 'store-credentials', profile, '--apple-id', args.apple_id,
+         '--team-id', TEAM_ID])
 
 
 def _interrupt(signum: int, _frame: object) -> None:
@@ -466,10 +513,16 @@ def bundle_app() -> None:
     p.set_defaults(func=cmd_notarize)
 
     p = sub.add_parser('release', help='bump version, build both archs, notarize and zip')
+    p.add_argument('bump', nargs='?', choices=BUMPS, default='patch',
+                   help='part of the version to increase (default patch: 0.1.13 -> 0.1.14)')
     p.set_defaults(func=cmd_release)
 
     p = sub.add_parser('publish', help='upload the release zips to a new GitHub release')
     p.set_defaults(func=cmd_publish)
+
+    p = sub.add_parser('setup-notary', help='save notarization credentials in the keychain')
+    p.add_argument('--apple-id', required=True, help='the Apple ID of a team member')
+    p.set_defaults(func=cmd_setup_notary)
 
     args = parser.parse_args()
     if args.command is None:  # plain `bundle-app` = test build for this Mac
