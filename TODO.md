@@ -5,17 +5,6 @@ Most urgent first. Line numbers are as of commit 26ec74e.
 - Revoke the Apple app-specific password that was in `.env` (account.apple.com → App-Specific Passwords).
   `.env` is deleted, and notarization uses the `KarabinerKeyboard` keychain profile.
 
-- Write `karabiner.json` and `default.yaml` safely, and check the rule before writing it.
-  - Both are rewritten in place (`src/logic/merge_kb_config.py:61-62`, `src/logic/yaml_config.py:35-36`), so a crash mid-write truncates them. `karabiner.json` holds every profile and rule, not just ours. Write to a temp file in the same folder, fsync, then `os.replace`; resolve symlinks first; keep the file mode (0600); keep a rolling backup.
-  - An empty `default.yaml` loads as `None` and crashes every launch. `YAMLError` isn't caught, and a missing `layers` key gives a `KeyError` (`yaml_config.py:25-29`). Validate the shape, move a broken file aside, and show an error.
-  - Lint the generated rule with `/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli --lint-complex-modifications` and refuse to merge if it fails. That would have caught the bad key names and the OSM output.
-  - Error handling:
-    - A `PermissionError` while saving is raised inside a click handler and kills the app.
-    - `print()` output goes nowhere in the `.app`.
-    - Errors are split between `errors.log` and `app.log`, neither with a size limit. Use `logging` throughout.
-    - `write_enabled_flag()`'s result is ignored, so the ON/OFF switch can show the wrong state (`layer_tabs_view.py:57-58`). It also rewrites `karabiner.json` when our rule isn't there.
-    - One bad entry blocks every merge with only "Err: check logs"; an empty `layers` also hits a `max()` error (`merge_kb_config.py:173`). Name the bad key in the UI.
-
 - Fix Karabiner key names and unknown-key crashes. worktree-multkeyboards has uncommitted work on this; check there first.
   - 8 names in `src/logic/key_mappings.py:83-106` aren't Karabiner key codes: `delete`, `pause_break`, `num_lock`, and `keypad_divide/multiply/subtract/add/decimal`. The correct names are `delete_forward`, `pause`, `keypad_num_lock`, and `keypad_slash/asterisk/hyphen/plus/period`. Karabiner drops each binding that uses them. Existing YAML needs a migration.
   - Keypad Enter is labelled `keypad_=` (`key_mappings.py:201`).

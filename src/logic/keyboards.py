@@ -20,7 +20,8 @@ import yaml
 
 from src.config import config
 from src.logic.layouts import DEFAULT_LAYOUT_ID
-from src.logic.yaml_io import write_yaml
+from src.logic.notices import describe_os_error, notices
+from src.logic.safe_write import write_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +42,16 @@ def slugify(name: str) -> str:
 
 
 def _read_yaml(path: str) -> object:
-    """Load a YAML file. Raises OSError or yaml.YAMLError; callers decide."""
+    """Load a YAML file. Raises OSError or yaml.YAMLError (also for a file
+    that isn't UTF-8); callers decide."""
     try:
         with open(path, encoding='utf-8') as file:
             return yaml.safe_load(file)
     except FileNotFoundError:
         raise
+    except UnicodeDecodeError as e:
+        logger.error("Failed to read %s: %s", path, str(e))
+        raise yaml.YAMLError(f"{path} isn't UTF-8 text") from e
     except (OSError, yaml.YAMLError) as e:
         logger.error("Failed to read %s: %s", path, str(e))
         raise
@@ -85,6 +90,73 @@ def normalize_keyboard_data(data: object, fallback_name: str) -> dict:
     return data
 
 
+def layer_label(layer: int) -> str:
+    return "Default layer" if layer == 0 else f"Layer {layer}"
+
+
+def binding_label(layer: int, key: object) -> str:
+    """'Layer 1, key j' or 'Default layer, key j + k' (a chord)."""
+    keys = ' + '.join(part.strip() for part in str(key).split(','))
+    return f"{layer_label(layer)}, key {keys}"
+
+
+def _binding_problem(key: object, value: object) -> str | None:
+    if not isinstance(key, str) or not key.strip():
+        return "not a key name"
+    if not isinstance(value, dict):
+        return "not a key setting"
+    if not isinstance(value.get('type'), str):
+        return "no type"
+    if 'data' not in value:
+        return "no data"
+    return None
+
+
+def clean_layers(data: dict) -> list[str]:
+    """Remove the parts of data['layers'] this app can't read, in place.
+
+    Layer numbers saved as text ('1') and key names saved as numbers (1) are
+    converted instead. Layer 0 always exists afterwards. Returns a
+    description of each thing removed. Only the shape is checked here: an
+    unknown type or key name is kept, and merging reports it.
+    """
+    layers = data['layers']
+    dropped: list[str] = []
+    for layer in list(layers):
+        keys = layers.pop(layer)
+        try:
+            number = int(layer)
+        except (TypeError, ValueError):
+            number = -1
+        if isinstance(layer, bool) or number < 0:
+            dropped.append(f"layer {layer!r} (not a layer number)")
+            continue
+        if number in layers:
+            dropped.append(f"layer {layer!r} (a second {layer_label(number)})")
+            continue
+        if keys is None:
+            keys = {}
+        if not isinstance(keys, dict):
+            dropped.append(f"{layer_label(number)} (not a list of keys)")
+            keys = {}
+        layers[number] = keys
+        for key in list(keys):
+            value = keys.pop(key)
+            if isinstance(key, int) and not isinstance(key, bool):
+                key = str(key)  # e.g. a hand-written `1:` for the 1 key
+            problem = _binding_problem(key, value)
+            if problem is not None:
+                dropped.append(f"{binding_label(number, key)} ({problem})")
+            elif key in keys:
+                dropped.append(f"{binding_label(number, key)} (set twice)")
+            else:
+                keys[key] = value
+    if 0 not in layers:
+        layers[0] = {}
+    data['layers'] = dict(sorted(layers.items()))
+    return dropped
+
+
 _manager: 'KeyboardManager | None' = None
 
 
@@ -106,6 +178,10 @@ class KeyboardManager:
         self.state_path = os.path.join(base_dir, 'state.yaml')
         self.legacy_path = os.path.join(base_dir, 'default.yaml')
         self.state: dict[str, str | None] = {'selected': None, 'active': None}
+        # The list panel asks for every keyboard each frame. Files are only
+        # re-read when they change, so a broken one is logged once, not 60
+        # times a second. id -> ((mtime_ns, size), info)
+        self._info_cache: dict[str, tuple[tuple[int, int], KeyboardInfo]] = {}
         self._ensure_initialized()
 
     # ---- setup -------------------------------------------------------------
@@ -161,7 +237,12 @@ class KeyboardManager:
                 self.state[key] = value if isinstance(value, str) else None
 
     def _save_state(self) -> None:
-        _write_yaml(self.state_path, dict(self.state))
+        """Save which keyboards are open and active. A failure is shown, not
+        raised: the app works without it, but forgets the choice on quit."""
+        try:
+            write_yaml(self.state_path, dict(self.state))
+        except OSError as e:
+            notices.report("Couldn't save which keyboard is open", describe_os_error(e))
 
     # ---- queries -----------------------------------------------------------
 
@@ -179,14 +260,26 @@ class KeyboardManager:
             if name.endswith('.yaml') and not name.startswith('.')
         )
 
-    def _read_keyboard(self, keyboard_id: str) -> dict:
+    def _keyboard_info(self, keyboard_id: str) -> KeyboardInfo:
+        """Name and layout of a keyboard that isn't open. An unreadable file
+        is listed under its file name; opening it reports the problem."""
         path = self.keyboard_path(keyboard_id)
         try:
+            st = os.stat(path)
+            signature = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            signature = (0, -1)
+        cached = self._info_cache.get(keyboard_id)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        try:
             data = _read_yaml(path)
-        except (OSError, yaml.YAMLError) as e:
-            logger.error("Failed to read keyboard %s: %s", path, str(e))
-            data = None
-        return normalize_keyboard_data(data, keyboard_id)
+        except (OSError, yaml.YAMLError):
+            data = None  # _read_yaml logged it
+        data = normalize_keyboard_data(data, keyboard_id)
+        info = KeyboardInfo(keyboard_id, data['name'], data['layout'])
+        self._info_cache[keyboard_id] = (signature, info)
+        return info
 
     def keyboards(self) -> list[KeyboardInfo]:
         """All keyboards, sorted by name."""
@@ -194,9 +287,9 @@ class KeyboardManager:
         for keyboard_id in self._keyboard_ids():
             if keyboard_id == self.selected_id:
                 data = self._selected_data()
+                result.append(KeyboardInfo(keyboard_id, data['name'], data['layout']))
             else:
-                data = self._read_keyboard(keyboard_id)
-            result.append(KeyboardInfo(keyboard_id, data['name'], data['layout']))
+                result.append(self._keyboard_info(keyboard_id))
         return sorted(result, key=lambda k: (k.name.lower(), k.id))
 
     def get(self, keyboard_id: str) -> KeyboardInfo | None:
@@ -268,14 +361,19 @@ class KeyboardManager:
         self._save_state()
 
     def update(self, keyboard_id: str, *, name: str | None = None, layout: str | None = None) -> None:
-        """Rename a keyboard or change its layout. The id (file name) stays."""
+        """Rename a keyboard or change its layout. The id (file name) stays.
+
+        Raises OSError or yaml.YAMLError if the file can't be read or saved;
+        an unreadable file is left alone rather than replaced.
+        """
         if keyboard_id == self.selected_id:
             from src.logic.yaml_config import YAML_Config
             yaml_config = YAML_Config()
             data = self._selected_data()
         else:
             yaml_config = None
-            data = self._read_keyboard(keyboard_id)
+            data = normalize_keyboard_data(_read_yaml(self.keyboard_path(keyboard_id)),
+                                           keyboard_id)
         if name is not None:
             data['name'] = name.strip()
         if layout is not None:

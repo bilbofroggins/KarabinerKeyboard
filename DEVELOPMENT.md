@@ -210,13 +210,16 @@ if cache_key in self.overrides:
 ## Error Handling
 
 - **Top-level:** `main.py` wraps the entire app in `try/except Exception` with `logger.error` and traceback, then re-raises.
-- **File operations:** Catch specific exceptions (`FileNotFoundError`, `json.JSONDecodeError`) and provide sensible defaults.
-- **Merge/export errors:** Written to a separate `errors.log` via a dedicated `log_error()` function.
+- **Showing errors:** `notices.report(title, detail)` (`src/logic/notices.py`) logs an error and shows it in the banner in the bottom-right corner (`src/views/notice_view.py`), above the update banner. One shows at a time; "Show log" opens `app.log`. Use it for anything the user should know about, instead of `print()` (which goes nowhere in the `.app`).
+- **Click handlers:** `handle_clicks()` (`src/panels/click_handler.py`) catches any exception from a click callback, logs its traceback and shows "Something went wrong", so a bug doesn't quit the app. Still catch expected errors (`OSError` from a save) where they happen and say what failed.
+- **Writing files:** Use `write_text`/`write_yaml` from `src/logic/safe_write.py`: temp file in the same folder, fsync, `os.replace`. They follow symlinks and keep the file mode, so `karabiner.json` stays 0600.
+- **Keyboard files:** `YAML_Config.load()` never raises. A file it can't parse is moved aside to `<name>.yaml.broken` and the keyboard opens empty; key settings with the wrong shape are left out by `clean_layers()` and the original file is copied aside. Both go to the banner. If the file can't be moved aside, `save_blocked` stops it being overwritten.
+- **Merging:** `merge_into_karabiner_config()` raises nothing; it returns False after reporting why. Each key setting is linted with `karabiner_cli` as a rule of its own, so Karabiner's errors name the key (`Layer 1, key j: unknown key_code ...`). `karabiner.json` is only written when every key setting passes.
 - **Telemetry/non-critical:** `try/except Exception: pass` to silently swallow failures.
 
 ## Logging
 
-Logging is configured once in `main.py` at module level: `DEBUG` level, dual-output to `~/.config/karabiner_keyboard/app.log` and `stdout`. Use `logging.getLogger(__name__)` in modules that need it.
+Logging is configured once by `setup_logging()` (`src/logic/app_log.py`), called from `main.py`: `DEBUG` level, to `~/.config/karabiner_keyboard/app.log` (rotated at 1 MB, 3 old files kept) and `stdout`. Use `logging.getLogger(__name__)` in modules that need it. The updater also writes `update.log`, which `update.sh` appends to after the app quits.
 
 ## Global Vars Module
 

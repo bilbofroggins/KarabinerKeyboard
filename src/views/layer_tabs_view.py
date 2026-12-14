@@ -54,8 +54,11 @@ class LayerTabsView(BaseView):
         def hover_callback(row, col):
             draw_callback(row, col)
         def click_callback():
-            config.enabled_flag = not config.enabled_flag
-            write_enabled_flag()
+            # Flip the switch only once karabiner.json agrees, so it never
+            # shows a state Karabiner isn't in.
+            enabled = not config.enabled_flag
+            if write_enabled_flag(enabled):
+                config.enabled_flag = enabled
 
         DrawingHelper.generic_clickable(
             row, col,
@@ -155,7 +158,7 @@ class LayerTabsView(BaseView):
             bg_color = ray.GREEN
             hover_bg_color = DrawingHelper.brighten(ray.GREEN)
         elif feedback_state == 'failure':
-            text = "Err: check logs"
+            text = "Not merged"
             bg_color = ray.RED
             hover_bg_color = DrawingHelper.brighten(ray.RED)
         else:

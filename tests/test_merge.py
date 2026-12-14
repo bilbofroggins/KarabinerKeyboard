@@ -47,7 +47,7 @@ def test_merging_a_keyboard_with_no_settings_removes_the_rule(tmp_path, monkeypa
     assert keyboards.keyboard_manager().active_id == 'default'
 
 
-def test_lint_rule_reports_karabiner_errors():
+def test_lint_rules_reports_karabiner_errors():
     import os
 
     import pytest
@@ -57,36 +57,175 @@ def test_lint_rule_reports_karabiner_errors():
         pytest.skip("Karabiner-Elements is not installed")
     good = {'description': 'KBKeyboard', 'manipulators': [
         {'type': 'basic', 'from': {'key_code': 'a'}, 'to': [{'key_code': 'b'}]}]}
-    assert merge_kb_config.lint_rule(good) is None
-    bad = {'description': 'KBKeyboard', 'manipulators': [
+    assert merge_kb_config.lint_rules([good]) is None
+    bad = {'description': 'Layer 1, key j', 'manipulators': [
         {'type': 'basic', 'from': {'key_code': 'not_a_key'}, 'to': [{'key_code': 'b'}]}]}
-    error = merge_kb_config.lint_rule(bad)
-    assert error is not None and 'not_a_key' in error
+    error = merge_kb_config.lint_rules([good, bad])
+    assert error is not None
+    assert merge_kb_config.describe_lint_errors(error) == (
+        'Layer 1, key j: unknown key_code: "not_a_key"')
 
 
-def test_lint_rule_skips_when_cli_missing(monkeypatch):
+def test_lint_rules_skips_when_cli_missing(monkeypatch):
     from src.logic import merge_kb_config
     monkeypatch.setattr(merge_kb_config, 'KARABINER_CLI', '/nonexistent/karabiner_cli')
-    assert merge_kb_config.lint_rule({'description': 'x', 'manipulators': []}) is None
+    assert merge_kb_config.lint_rules([{'description': 'x', 'manipulators': []}]) is None
 
 
-def test_merge_refuses_a_rule_karabiner_would_reject(tmp_path, monkeypatch):
+def test_describe_lint_errors_keeps_the_key_and_the_last_reason():
+    from src.logic.merge_kb_config import describe_lint_errors
+    output = ('`Layer 1, key j` error: `to` entry error: `key_code` error: unknown key_code: '
+              '`"keypad_divide"`\n'
+              '`Layer 3, key n` error: `to` entry error: `shell_command` must be string, '
+              'but is `5`\n'
+              'something else\n')
+    assert describe_lint_errors(output) == (
+        'Layer 1, key j: unknown key_code: "keypad_divide"; '
+        'Layer 3, key n: shell_command must be string, but is 5; something else')
+
+
+def _karabiner_json(rules=None):
     import json
+    from pathlib import Path
 
     from src.logic import merge_kb_config
+    path = Path(merge_kb_config.KARABINER_CONFIG_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    profile = {'name': 'P', 'selected': True}
+    if rules is not None:
+        profile['complex_modifications'] = {'rules': rules}
+    path.write_text(json.dumps({'profiles': [profile]}))
+    path.chmod(0o600)
+    return path
+
+
+def test_merge_refuses_a_rule_karabiner_would_reject(monkeypatch):
+    from src.logic import merge_kb_config
+    from src.logic.notices import notices
     from src.logic.yaml_config import YAML_Config
 
-    kb_json = tmp_path / 'karabiner.json'
-    monkeypatch.setattr(merge_kb_config, 'KARABINER_CONFIG_PATH', str(kb_json))
-    monkeypatch.setattr(merge_kb_config, 'ERROR_LOG_FILE', str(tmp_path / 'errors.log'))
-    monkeypatch.setattr(merge_kb_config, 'lint_rule', lambda rule: 'bad rule')
-    original = json.dumps({'profiles': [{'name': 'P', 'selected': True}]})
-    kb_json.write_text(original)
+    linted = []
+    def fake_lint(rules):
+        linted.extend(rules)
+        return '`Default layer, key a` error: `to` entry error: bad rule'
+    monkeypatch.setattr(merge_kb_config, 'lint_rules', fake_lint)
+    kb_json = _karabiner_json()
+    original = kb_json.read_text()
     YAML_Config().save(0, 'a', 'single', 'b')
 
     assert merge_kb_config.merge_into_karabiner_config() is False
     assert kb_json.read_text() == original
-    assert 'bad rule' in (tmp_path / 'errors.log').read_text()
+    # Each key setting is checked as its own rule, so the error names the key.
+    assert [rule['description'] for rule in linted] == ['Default layer, key a']
+    notice = notices.current()
+    assert notice is not None and notice.title == merge_kb_config.WOULD_REJECT
+    assert notice.detail.startswith('Default layer, key a: bad rule.')
+
+
+def test_merge_names_a_key_setting_it_cannot_convert(monkeypatch):
+    from src.logic import merge_kb_config
+    from src.logic.notices import notices
+    from src.logic.yaml_config import YAML_Config
+
+    kb_json = _karabiner_json()
+    original = kb_json.read_text()
+    YAML_Config().data['layers'][1] = {'j': {'type': 'layer|MO', 'data': 'two'}}
+
+    assert merge_kb_config.merge_into_karabiner_config() is False
+    assert kb_json.read_text() == original
+    notice = notices.current()
+    assert notice is not None and notice.title == merge_kb_config.MERGE_FAILED
+    assert notice.detail.startswith('Layer 1, key j can\'t be converted')
+
+
+def test_unknown_type_is_an_error_not_a_key_that_does_nothing():
+    import pytest
+
+    from src.logic.merge_kb_config import MergeError, yaml_to_karabiner
+    with pytest.raises(MergeError, match="Default layer, key a.*unknown type 'nope'"):
+        yaml_to_karabiner({'layers': {0: {'a': {'type': 'nope', 'data': 'b'}}}})
+
+
+def test_empty_layers_convert_to_an_empty_rule():
+    from src.logic.merge_kb_config import yaml_to_karabiner
+    assert yaml_to_karabiner({'layers': {}})['manipulators'] == []
+
+
+def test_merge_without_karabiner_json_says_so():
+    from src.logic import merge_kb_config
+    from src.logic.notices import notices
+    from src.logic.yaml_config import YAML_Config
+
+    YAML_Config().save(0, 'a', 'single', 'b')
+    assert merge_kb_config.merge_into_karabiner_config() is False
+    notice = notices.current()
+    assert notice is not None and "doesn't exist" in notice.detail
+
+
+def test_merge_with_invalid_json_leaves_it_alone():
+    from src.logic import merge_kb_config
+    from src.logic.notices import notices
+    from src.logic.yaml_config import YAML_Config
+
+    kb_json = _karabiner_json()
+    kb_json.write_text('{"profiles": [')
+    YAML_Config().save(0, 'a', 'single', 'b')
+    assert merge_kb_config.merge_into_karabiner_config() is False
+    assert kb_json.read_text() == '{"profiles": ['
+    notice = notices.current()
+    assert notice is not None and "isn't valid JSON (line 1" in notice.detail
+
+
+def test_merge_writes_in_one_step_and_keeps_the_file_private(monkeypatch):
+    import json
+    import os
+    import stat
+
+    from src.logic import merge_kb_config
+    from src.logic.notices import notices
+    from src.logic.yaml_config import YAML_Config
+
+    monkeypatch.setattr(merge_kb_config, 'lint_rules', lambda rules: None)
+    other = {'description': 'Other', 'manipulators': [{'type': 'basic', 'from': {'key_code': 'z'}}]}
+    kb_json = _karabiner_json([other])
+    notices.report(merge_kb_config.MERGE_FAILED, 'from an earlier try')
+    YAML_Config().save(0, 'a', 'single', 'b')
+
+    assert merge_kb_config.merge_into_karabiner_config()
+    rules = json.loads(kb_json.read_text())['profiles'][0]['complex_modifications']['rules']
+    assert [rule['description'] for rule in rules] == ['Other', 'KBKeyboard']
+    assert stat.S_IMODE(os.stat(kb_json).st_mode) == 0o600
+    assert sorted(os.listdir(kb_json.parent)) == ['karabiner.json']  # no temp file left
+    assert notices.current() is None  # the old failure is no longer true
+
+
+def test_enabled_switch_only_writes_a_rule_that_is_there():
+    import json
+
+    from src.logic import merge_kb_config
+
+    kb_json = _karabiner_json([])
+    before = kb_json.read_text()
+    assert merge_kb_config.write_enabled_flag(False)
+    assert kb_json.read_text() == before
+
+    ours = {'description': 'KBKeyboard', 'manipulators': [{'type': 'basic', 'from': {'key_code': 'a'}}]}
+    _karabiner_json([ours])
+    assert merge_kb_config.write_enabled_flag(False)
+    [rule] = json.loads(kb_json.read_text())['profiles'][0]['complex_modifications']['rules']
+    assert rule['enabled'] is False
+    assert merge_kb_config.write_enabled_flag(True)
+    [rule] = json.loads(kb_json.read_text())['profiles'][0]['complex_modifications']['rules']
+    assert 'enabled' not in rule
+
+
+def test_enabled_switch_reports_a_missing_karabiner_json():
+    from src.logic import merge_kb_config
+    from src.logic.notices import notices
+
+    assert merge_kb_config.write_enabled_flag(False) is False
+    notice = notices.current()
+    assert notice is not None and notice.title == "Couldn't turn the keyboard off"
 
 
 def _manipulators(layers):
@@ -169,4 +308,4 @@ def test_one_shot_rules_pass_karabiner_lint():
             'right_shift': {'type': 'osm', 'data': 'left_alt + left_control'}},
         2: {},
     }})
-    assert merge_kb_config.lint_rule(rule) is None
+    assert merge_kb_config.lint_rules([rule]) is None

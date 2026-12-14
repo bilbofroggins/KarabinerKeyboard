@@ -152,3 +152,97 @@ def test_saving_through_a_symlinked_keyboards_folder(base_dir, tmp_path_factory)
 
     assert (base_dir / 'keyboards').is_symlink()
     assert read(repo / f'{new_id}.yaml')['name'] == 'Laptop'
+
+
+def test_unreadable_keyboard_is_moved_aside_and_opens_empty(base_dir):
+    from src.logic.notices import notices
+    (base_dir / 'keyboards').mkdir()
+    broken = base_dir / 'keyboards' / 'default.yaml'
+    broken.write_text('layers: {0: {a: [unclosed\n')
+
+    keyboards.keyboard_manager()
+    assert YAML_Config().data['layers'] == {0: {}}
+    assert (base_dir / 'keyboards' / 'default.yaml.broken').read_text() == (
+        'layers: {0: {a: [unclosed\n')
+    assert read(broken)['layers'] == {0: {}}  # a fresh, valid file in its place
+    notice = notices.current()
+    assert notice is not None and notice.title == "Couldn't read keyboard 'default'"
+    assert 'default.yaml.broken' in notice.detail
+
+
+def test_keyboard_that_cannot_be_moved_aside_is_never_overwritten(base_dir, monkeypatch):
+    from src.logic import yaml_config
+
+    def refuse(path, suffix='.broken'):
+        raise PermissionError(13, 'Permission denied', path)
+    monkeypatch.setattr(yaml_config, 'move_aside', refuse)
+    (base_dir / 'keyboards').mkdir()
+    broken = base_dir / 'keyboards' / 'default.yaml'
+    broken.write_text('layers: [\n')
+
+    keyboards.keyboard_manager()
+    editor = YAML_Config()
+    assert editor.save_blocked
+    editor.save(0, 'a', 'single', 'b')  # shown in the banner, not raised
+    with pytest.raises(PermissionError):
+        editor.save_yaml()
+    assert broken.read_text() == 'layers: [\n'
+
+
+def test_bad_key_settings_are_left_out_and_the_original_kept(base_dir):
+    from src.logic.notices import notices
+    (base_dir / 'keyboards').mkdir()
+    path = base_dir / 'keyboards' / 'default.yaml'
+    original = yaml.safe_dump({'name': 'Default', 'layout': 'mac-ansi', 'layers': {
+        0: {'a': {'type': 'single', 'data': 'b'}, 'c': 'not a setting', 1: {'type': 'single', 'data': 'x'}},
+        '2': {'d': {'data': 'e'}},
+        'two': {},
+    }})
+    path.write_text(original)
+
+    keyboards.keyboard_manager()
+    layers = YAML_Config().data['layers']
+    assert layers == {0: {'a': {'type': 'single', 'data': 'b'}, '1': {'type': 'single', 'data': 'x'}},
+                      2: {}}
+    assert read(path)['layers'] == layers
+    assert (base_dir / 'keyboards' / 'default.yaml.broken').read_text() == original
+    notice = notices.current()
+    assert notice is not None
+    assert "Default layer, key c (not a key setting)" in notice.detail
+    assert "Layer 2, key d (no type)" in notice.detail
+    assert "layer 'two' (not a layer number)" in notice.detail
+
+
+def test_renaming_an_unreadable_keyboard_that_is_not_open_leaves_it_alone(base_dir):
+    manager = keyboards.keyboard_manager()
+    other = base_dir / 'keyboards' / 'other.yaml'
+    other.write_text('layers: [\n')
+    assert [k.name for k in manager.keyboards()] == ['Default', 'other']
+    with pytest.raises(yaml.YAMLError):
+        manager.update('other', name='Renamed')
+    assert other.read_text() == 'layers: [\n'
+
+
+def test_keyboard_list_rereads_a_file_only_when_it_changes(base_dir, monkeypatch):
+    manager = keyboards.keyboard_manager()
+    manager.create('Other', 'mac-ansi')
+    reads = []
+    real_read = keyboards._read_yaml
+    monkeypatch.setattr(keyboards, '_read_yaml', lambda path: reads.append(path) or real_read(path))
+    for _ in range(3):
+        manager.keyboards()
+    assert len(reads) == 1
+    path = base_dir / 'keyboards' / 'other.yaml'
+    path.write_text(yaml.safe_dump({'name': 'Changed name', 'layout': 'mac-ansi', 'layers': {0: {}}}))
+    assert 'Changed name' in [k.name for k in manager.keyboards()]
+
+
+def test_saving_keeps_the_file_mode_and_leaves_no_temp_file(base_dir):
+    import os
+    import stat
+    keyboards.keyboard_manager()
+    path = base_dir / 'keyboards' / 'default.yaml'
+    path.chmod(0o600)
+    YAML_Config().save(0, 'a', 'single', 'b')
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert sorted(os.listdir(path.parent)) == ['default.yaml']

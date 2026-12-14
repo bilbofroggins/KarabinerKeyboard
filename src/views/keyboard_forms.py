@@ -5,12 +5,14 @@ import subprocess
 from collections.abc import Callable
 
 import pyray as ray
+import yaml
 
 from src.components.drawing_helper import DrawingHelper
 from src.components.text_input import TextInput
 from src.config import config
 from src.logic.keyboards import keyboard_manager
 from src.logic.layouts import DEFAULT_LAYOUT_ID, Layout, app_catalog
+from src.logic.notices import describe_os_error
 from src.panels.base_panel import BaseView
 from src.panels.list_panel import ACTIVE_MARK, fit_text
 
@@ -180,7 +182,7 @@ class NewKeyboardView(BaseView):
             keyboard_id = keyboard_manager().create(name, self.picker.selected_id)
         except OSError as e:
             logger.error("Failed to create keyboard: %s", str(e))
-            self.error = "Could not save the keyboard (see the log)"
+            self.error = f"Couldn't save the keyboard: {describe_os_error(e)}"
             return
         self.on_created(keyboard_id)
 
@@ -245,8 +247,8 @@ class KeyboardSettingsView(BaseView):
         if error is not None:
             self.set_message(error, True)
             return
-        keyboard_manager().update(self.keyboard_id, name=name)
-        self.set_message("Renamed")
+        if self.save(name=name):
+            self.set_message("Renamed")
 
     def change_layout(self, layout_id: str) -> None:
         """Save the clicked layout straight away."""
@@ -255,8 +257,20 @@ class KeyboardSettingsView(BaseView):
             return
         if layout_id == keyboard_manager().selected().layout:
             return
-        keyboard_manager().update(self.keyboard_id, layout=layout_id)
-        self.set_message(f"Layout changed to {layout.name}")
+        if self.save(layout=layout_id):
+            self.set_message(f"Layout changed to {layout.name}")
+
+    def save(self, **changes: str) -> bool:
+        """Save a rename or layout change; on failure, say why under the form."""
+        if self.keyboard_id is None:
+            return False
+        try:
+            keyboard_manager().update(self.keyboard_id, **changes)
+        except (OSError, yaml.YAMLError) as e:
+            logger.error("Failed to save keyboard %s: %s", self.keyboard_id, str(e))
+            self.set_message(f"Couldn't save: {describe_os_error(e)}", True)
+            return False
+        return True
 
     def done(self) -> None:
         if self.keyboard_id is not None:

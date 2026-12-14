@@ -1,16 +1,17 @@
 import json
 import logging
 import os
+import re
 import subprocess
-import sys
 import tempfile
-import traceback
-from datetime import datetime
 
 from src.config import config
 from src.logic.key_codes import canonical_key_code
 from src.logic.key_mappings import is_one_shot_tap, modification_keys
-from src.logic.keyboards import keyboard_manager
+from src.logic.keyboards import binding_label, keyboard_manager
+from src.logic.notices import describe_os_error, notices
+from src.logic.paths import tilde
+from src.logic.safe_write import write_text
 from src.logic.yaml_config import YAML_Config
 
 
@@ -21,7 +22,6 @@ OPTIONAL_MODIFIERS = [
     "left_shift", "left_control", "left_alt", "left_command",
     "right_shift", "right_control", "right_alt", "right_command"
 ]
-ERROR_LOG_FILE = os.path.expanduser('~/.config/karabiner_keyboard/errors.log')
 # Installed with Karabiner-Elements.
 KARABINER_CLI = '/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli'
 LINT_TIMEOUT_SECONDS = 10
@@ -35,67 +35,65 @@ ONE_SHOT_TIMEOUT_MILLISECONDS = 24 * 60 * 60 * 1000
 logger = logging.getLogger(__name__)
 
 
-def log_error(message, exception=None):
-    """Write error messages to log file.
+class MergeError(Exception):
+    """A reason karabiner.json can't be changed that the user can act on.
+    The message is shown in the error banner, under the caller's title."""
 
-    Args:
-        message: Error message to log
-        exception: Optional exception object to include traceback
-    """
+
+def load_karabiner_config() -> dict:
+    """Read karabiner.json. Raises MergeError."""
+    path = tilde(KARABINER_CONFIG_PATH)
     try:
-        os.makedirs(os.path.dirname(ERROR_LOG_FILE), exist_ok=True)
-        timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        with open(ERROR_LOG_FILE, 'a') as f:
-            f.write(f"[{timestamp}] {message}\n")
-            if exception:
-                f.write(f"Exception: {type(exception).__name__}: {exception}\n")
-                f.write(f"Traceback:\n{traceback.format_exc()}\n")
-            f.write("-" * 80 + "\n")
-    except Exception as e:
-        # Fallback to console if logging fails
-        print(f"[LOG ERROR] {e}: {message}")
-
-
-def load_karabiner_config():
-    """Load the Karabiner configuration file."""
-    try:
-        with open(KARABINER_CONFIG_PATH, 'r') as f:
-            return json.load(f)
-    except FileNotFoundError:
-        error_msg = f"Karabiner configuration file not found at {KARABINER_CONFIG_PATH}."
-        print(error_msg)
-        raise FileNotFoundError(error_msg)
+        with open(KARABINER_CONFIG_PATH, encoding='utf-8') as f:
+            data = json.load(f)
+    except FileNotFoundError as e:
+        raise MergeError(f"{path} doesn't exist. Open Karabiner-Elements once to "
+                         "create it.") from e
     except json.JSONDecodeError as e:
-        error_msg = f"Error decoding JSON from {KARABINER_CONFIG_PATH}."
-        print(error_msg)
-        raise json.JSONDecodeError(error_msg, e.doc, e.pos)
+        raise MergeError(f"{path} isn't valid JSON (line {e.lineno}: {e.msg}).") from e
+    except UnicodeDecodeError as e:
+        raise MergeError(f"{path} isn't UTF-8 text.") from e
+    except OSError as e:
+        raise MergeError(describe_os_error(e)) from e
+    if not isinstance(data, dict):
+        raise MergeError(f"{path} doesn't hold Karabiner-Elements settings.")
+    return data
 
 
-def save_karabiner_config(config_data):
-    """Save the Karabiner configuration file."""
+def save_karabiner_config(config_data: dict) -> None:
+    """Replace karabiner.json in one step, as Karabiner-Elements does, so it
+    never sees a half-written file. A new file is private (0600) like
+    Karabiner's own. Raises MergeError."""
     try:
-        with open(KARABINER_CONFIG_PATH, 'w') as f:
-            json.dump(config_data, f, indent=4)
-    except Exception as e:
-        error_msg = f"Failed to save Karabiner configuration: {e}"
-        print(error_msg)
-        raise Exception(error_msg)
+        write_text(KARABINER_CONFIG_PATH, json.dumps(config_data, indent=4),
+                   new_file_mode=0o600)
+    except OSError as e:
+        raise MergeError(f"{describe_os_error(e)}. karabiner.json was not changed.") from e
 
 
-def get_selected_profile(config_data):
-    """Retrieve the selected profile from the Karabiner configuration."""
-    for profile in config_data.get('profiles', []):
-        if profile.get('selected', False):
+def get_selected_profile(config_data: dict) -> dict:
+    """The profile Karabiner-Elements is using. Raises MergeError."""
+    profiles = config_data.get('profiles')
+    for profile in profiles if isinstance(profiles, list) else []:
+        if isinstance(profile, dict) and profile.get('selected', False):
             return profile
-    error_msg = "No selected profile found in Karabiner configuration."
-    print(error_msg)
-    raise ValueError(error_msg)
+    raise MergeError(f"{tilde(KARABINER_CONFIG_PATH)} has no selected profile.")
+
+
+def profile_rules(profile: dict) -> list:
+    """The profile's complex-modification rules, created if missing.
+    Raises MergeError if they aren't a list."""
+    complex_mods = profile.setdefault('complex_modifications', {})
+    rules = complex_mods.setdefault('rules', []) if isinstance(complex_mods, dict) else None
+    if not isinstance(rules, list):
+        raise MergeError(f"The rules in {tilde(KARABINER_CONFIG_PATH)} aren't a list.")
+    return rules
 
 
 def find_rule_by_description(rules, description):
     """Find a rule within the rules list by its description."""
     for rule in rules:
-        if rule.get('description') == description:
+        if isinstance(rule, dict) and rule.get('description') == description:
             return rule
     return None
 
@@ -182,292 +180,298 @@ def build_from_dict(key):
         }
 
 
-def yaml_to_karabiner(yaml_data):
-    """Convert YAML data to Karabiner JSON with updated layer handling."""
-    karabiner_rule = {
-        "description": RULE_DESCRIPTION,
-        "manipulators": []
+def _key_manipulators(key, details, layer_num, max_layer) -> list[dict]:
+    """The Karabiner manipulators for one key setting. Raises ValueError,
+    TypeError, KeyError or AttributeError if the setting can't be converted."""
+    key_data = details['data']
+    key_type = details['type']
+    apps = details.get('app', None)
+    if_variable = details.get('if', None)
+
+    from_dict = build_from_dict(key)
+    conditions = build_conditions(layer_num, max_layer, apps)
+
+    # Add custom 'if' variable condition if present
+    if if_variable:
+        conditions.append({
+            "type": "variable_if",
+            "name": if_variable,
+            "value": 1
+        })
+
+    manipulator = {
+        "type": "basic",
+        "from": from_dict,
+        "conditions": conditions
     }
 
-    if not config.enabled_flag:
-        karabiner_rule["enabled"] = False
+    # Handle different key types
+    if 'layer|MO' in key_type:  # Momentary layer
+        target_layer = int(key_data)
+        manipulator.update({
+            "to": [{"set_variable": {"name": f"layer{target_layer}", "value": 1}}],
+            "to_after_key_up": [{"set_variable": {"name": f"layer{target_layer}", "value": 0}}]
+        })
 
-    # Extract layer numbers and determine the maximum layer
+    elif 'layer|LT' in key_type:  # Momentary layer with tap
+        layernum = key_data
+        tap_key_str = None
+        # Handle both old format (int) and new format (dict with layer and tap_key)
+        if isinstance(key_data, str):
+            layer_strings = key_data.split('|')
+            if len(layer_strings) > 1:
+                layernum = layer_strings[0]
+                tap_key_str = layer_strings[1]
+            else:
+                layernum = layer_strings[0]
+                tap_key_str = None
+
+        target_layer = int(layernum)
+
+        # Build the to_if_alone action
+        parameters = None
+        if tap_key_str and is_one_shot_tap(tap_key_str.split(' + ')):
+            # Modifiers only (e.g., "left_shift"): one-shot modifier
+            to_if_alone = one_shot_events(tap_key_str.split(' + '))
+            parameters = one_shot_parameters()
+        elif tap_key_str:
+            # Custom tap key specified (e.g., "left_shift + hyphen")
+            # Split into key_code and modifiers
+            tap_key_parts = tap_key_str.split(' + ')
+            tap_key_code = tap_key_parts[-1]
+            tap_modifiers = [mod for mod in tap_key_parts[:-1] if mod in modification_keys]
+            to_if_alone: list[dict[str, object]] = [{"key_code": tap_key_code}]
+            if tap_modifiers:
+                to_if_alone[0]["modifiers"] = tap_modifiers
+        else:
+            # No custom tap key, use original key
+            # Extract the actual key code from the 'from' key (may include modifiers from chord)
+            if ',' in key:
+                # For chords, use the first non-modifier key
+                key_parts = [k.strip() for k in key.split(',')]
+                actual_key = next((k for k in key_parts if k not in modification_keys), key_parts[0])
+            else:
+                actual_key = key
+            to_if_alone = [{"key_code": actual_key}]
+
+        manipulator.update({
+            "to": [{"set_variable": {"name": f"layer{target_layer}", "value": 1}}],
+            "to_after_key_up": [{"set_variable": {"name": f"layer{target_layer}", "value": 0}}],
+            "to_if_alone": to_if_alone
+        })
+        if parameters:
+            manipulator["parameters"] = parameters
+
+    # TODO: Tap key is not supported in the UI yet but could be similar to LT
+    elif 'layer|TO' in key_type:  # Toggle layer with tap
+        layernum = key_data
+        tap_key_str = None
+
+        # Handle format: "layernum|tap_key" (e.g., "1|left_shift")
+        if isinstance(key_data, str):
+            layer_strings = key_data.split('|')
+            if len(layer_strings) > 1:
+                layernum = layer_strings[0]
+                tap_key_str = layer_strings[1]
+            else:
+                layernum = layer_strings[0]
+                tap_key_str = None
+
+        target_layer = int(layernum)
+
+        # Build the to action (send the key/modifier while held)
+        if tap_key_str:
+            # Custom key specified (e.g., "left_shift" or "left_command")
+            tap_key_parts = tap_key_str.split(' + ')
+            tap_key_code = tap_key_parts[-1]
+            tap_modifiers = [mod for mod in tap_key_parts[:-1] if mod in modification_keys]
+            to_action: list[dict[str, object]] = [{"key_code": tap_key_code}]
+            if tap_modifiers:
+                to_action[0]["modifiers"] = tap_modifiers
+        else:
+            # No custom key, use original key
+            if ',' in key:
+                key_parts = [k.strip() for k in key.split(',')]
+                actual_key = next((k for k in key_parts if k not in modification_keys), key_parts[0])
+            else:
+                actual_key = key
+            to_action = [{"key_code": actual_key}]
+
+        # Build the to_if_alone action (toggle layer)
+        to_if_alone_action = [
+            # Set all other layers to 0
+            *[{"set_variable": {"name": f"layer{i}", "value": 0}} for i in range(1, max_layer + 1) if i != target_layer],
+            # Set the target layer to 1
+            {"set_variable": {"name": f"layer{target_layer}", "value": 1}}
+        ]
+
+        manipulator.update({
+            "to": to_action,
+            "to_if_alone": to_if_alone_action
+        })
+
+    elif key_type == 'single':
+        key_parts = key_data.split(' + ')
+        key_code = key_parts[-1]
+        modifiers = [mod for mod in key_parts[:-1] if mod in modification_keys]
+
+        manipulator.update({
+            "to": [{
+                "key_code": key_code,
+                "repeat": False,
+                "modifiers": modifiers
+            }]
+        })
+        if key_code in modification_keys:
+            manipulator['to'][0]['repeat'] = True
+
+    elif key_type == 'multi':
+        to_sequence = []
+        for item in key_data:
+            if isinstance(item, str):
+                key_parts = item.split(' + ')
+                key_code = key_parts[-1]
+                modifiers = [mod for mod in key_parts[:-1] if mod in modification_keys]
+                to_sequence.append({
+                    "key_code": key_code,
+                    "repeat": False,
+                    "modifiers": modifiers
+                })
+        manipulator.update({
+            "to": to_sequence
+        })
+
+    elif key_type == 'osm':  # One-shot modifier
+        # key_data is e.g. "left_shift + left_command"
+        modifiers = [mod for mod in (key_data or '').split(' + ') if mod in modification_keys]
+        if not modifiers:
+            return []
+        # Held, the key acts as the modifiers. Tapped, they apply to
+        # the next key pressed.
+        to_event: dict[str, object] = {"key_code": modifiers[0]}
+        if modifiers[1:]:
+            to_event["modifiers"] = modifiers[1:]
+        manipulator.update({
+            "to": [to_event],
+            "to_if_alone": one_shot_events(modifiers),
+            "parameters": one_shot_parameters()
+        })
+
+    elif key_type == 'shell':
+        manipulator.update({
+            "to": [{"shell_command": key_data}]
+        })
+
+    elif key_type == 'conditional':
+        # Toggle variable between 0 and 1
+        var_name = key_data
+
+        # Create two manipulators for toggle behavior
+        # Manipulator 1: When var=0, set to 1
+        manipulator_on = manipulator.copy()
+        manipulator_on['conditions'] = list(manipulator_on['conditions'])
+        manipulator_on['conditions'].append({
+            "type": "variable_if",
+            "name": var_name,
+            "value": 0
+        })
+        manipulator_on['to'] = [{"set_variable": {"name": var_name, "value": 1}}]
+
+        # Manipulator 2: When var=1, set to 0
+        manipulator_off = manipulator.copy()
+        manipulator_off['conditions'] = list(manipulator_off['conditions'])
+        manipulator_off['conditions'].append({
+            "type": "variable_if",
+            "name": var_name,
+            "value": 1
+        })
+        manipulator_off['to'] = [{"set_variable": {"name": var_name, "value": 0}}]
+
+        return [manipulator_on, manipulator_off]
+
+    else:
+        raise ValueError(f"unknown type '{key_type}'")
+
+    return [manipulator]
+
+
+def binding_manipulators(yaml_data: dict) -> list[tuple[str, list[dict]]]:
+    """Each key setting's binding_label and Karabiner manipulators.
+
+    Raises MergeError naming the first key setting that can't be converted.
+    """
     layers = yaml_data['layers']
-    layer_numbers = [int(layer) for layer in layers.keys()]
-    max_layer = max(layer_numbers)
-
-    # Process each layer and its keys
+    max_layer = max((int(layer) for layer in layers), default=0)
+    result = []
     for layer, keys in layers.items():
         layer_num = int(layer)
         for key, details in keys.items():
-            key_data = details['data']
-            key_type = details['type']
-            apps = details.get('app', None)
-            if_variable = details.get('if', None)
+            label = binding_label(layer_num, key)
+            try:
+                manipulators = _key_manipulators(key, details, layer_num, max_layer)
+            except (AttributeError, KeyError, TypeError, ValueError) as e:
+                logger.exception("Couldn't convert %s: %r", label, details)
+                raise MergeError(f"{label} can't be converted ({e}).") from e
+            result.append((label, fix_legacy_key_codes(manipulators)))
+    return result
 
-            from_dict = build_from_dict(key)
-            conditions = build_conditions(layer_num, max_layer, apps)
 
-            # Add custom 'if' variable condition if present
-            if if_variable:
-                conditions.append({
-                    "type": "variable_if",
-                    "name": if_variable,
-                    "value": 1
-                })
-
-            manipulator = {
-                "type": "basic",
-                "from": from_dict,
-                "conditions": conditions
-            }
-
-            # Handle different key types
-            if 'layer|MO' in key_type:  # Momentary layer
-                target_layer = int(key_data)
-                manipulator.update({
-                    "to": [{"set_variable": {"name": f"layer{target_layer}", "value": 1}}],
-                    "to_after_key_up": [{"set_variable": {"name": f"layer{target_layer}", "value": 0}}]
-                })
-
-            elif 'layer|LT' in key_type:  # Momentary layer with tap
-                layernum = key_data
-                tap_key_str = None
-                # Handle both old format (int) and new format (dict with layer and tap_key)
-                if isinstance(key_data, str):
-                    layer_strings = key_data.split('|')
-                    if len(layer_strings) > 1:
-                        layernum = layer_strings[0]
-                        tap_key_str = layer_strings[1]
-                    else:
-                        layernum = layer_strings[0]
-                        tap_key_str = None
-
-                target_layer = int(layernum)
-
-                # Build the to_if_alone action
-                parameters = None
-                if tap_key_str and is_one_shot_tap(tap_key_str.split(' + ')):
-                    # Modifiers only (e.g., "left_shift"): one-shot modifier
-                    to_if_alone = one_shot_events(tap_key_str.split(' + '))
-                    parameters = one_shot_parameters()
-                elif tap_key_str:
-                    # Custom tap key specified (e.g., "left_shift + hyphen")
-                    # Split into key_code and modifiers
-                    tap_key_parts = tap_key_str.split(' + ')
-                    tap_key_code = tap_key_parts[-1]
-                    tap_modifiers = [mod for mod in tap_key_parts[:-1] if mod in modification_keys]
-                    to_if_alone: list[dict[str, object]] = [{"key_code": tap_key_code}]
-                    if tap_modifiers:
-                        to_if_alone[0]["modifiers"] = tap_modifiers
-                else:
-                    # No custom tap key, use original key
-                    # Extract the actual key code from the 'from' key (may include modifiers from chord)
-                    if ',' in key:
-                        # For chords, use the first non-modifier key
-                        key_parts = [k.strip() for k in key.split(',')]
-                        actual_key = next((k for k in key_parts if k not in modification_keys), key_parts[0])
-                    else:
-                        actual_key = key
-                    to_if_alone = [{"key_code": actual_key}]
-
-                manipulator.update({
-                    "to": [{"set_variable": {"name": f"layer{target_layer}", "value": 1}}],
-                    "to_after_key_up": [{"set_variable": {"name": f"layer{target_layer}", "value": 0}}],
-                    "to_if_alone": to_if_alone
-                })
-                if parameters:
-                    manipulator["parameters"] = parameters
-
-            # TODO: Tap key is not supported in the UI yet but could be similar to LT
-            elif 'layer|TO' in key_type:  # Toggle layer with tap
-                layernum = key_data
-                tap_key_str = None
-
-                # Handle format: "layernum|tap_key" (e.g., "1|left_shift")
-                if isinstance(key_data, str):
-                    layer_strings = key_data.split('|')
-                    if len(layer_strings) > 1:
-                        layernum = layer_strings[0]
-                        tap_key_str = layer_strings[1]
-                    else:
-                        layernum = layer_strings[0]
-                        tap_key_str = None
-
-                target_layer = int(layernum)
-
-                # Build the to action (send the key/modifier while held)
-                if tap_key_str:
-                    # Custom key specified (e.g., "left_shift" or "left_command")
-                    tap_key_parts = tap_key_str.split(' + ')
-                    tap_key_code = tap_key_parts[-1]
-                    tap_modifiers = [mod for mod in tap_key_parts[:-1] if mod in modification_keys]
-                    to_action: list[dict[str, object]] = [{"key_code": tap_key_code}]
-                    if tap_modifiers:
-                        to_action[0]["modifiers"] = tap_modifiers
-                else:
-                    # No custom key, use original key
-                    if ',' in key:
-                        key_parts = [k.strip() for k in key.split(',')]
-                        actual_key = next((k for k in key_parts if k not in modification_keys), key_parts[0])
-                    else:
-                        actual_key = key
-                    to_action = [{"key_code": actual_key}]
-
-                # Build the to_if_alone action (toggle layer)
-                to_if_alone_action = [
-                    # Set all other layers to 0
-                    *[{"set_variable": {"name": f"layer{i}", "value": 0}} for i in range(1, max_layer + 1) if i != target_layer],
-                    # Set the target layer to 1
-                    {"set_variable": {"name": f"layer{target_layer}", "value": 1}}
-                ]
-
-                manipulator.update({
-                    "to": to_action,
-                    "to_if_alone": to_if_alone_action
-                })
-
-            elif key_type == 'single':
-                key_parts = key_data.split(' + ')
-                key_code = key_parts[-1]
-                modifiers = [mod for mod in key_parts[:-1] if mod in modification_keys]
-
-                manipulator.update({
-                    "to": [{
-                        "key_code": key_code,
-                        "repeat": False,
-                        "modifiers": modifiers
-                    }]
-                })
-                if key_code in modification_keys:
-                    manipulator['to'][0]['repeat'] = True
-
-            elif key_type == 'multi':
-                to_sequence = []
-                for item in key_data:
-                    if isinstance(item, str):
-                        key_parts = item.split(' + ')
-                        key_code = key_parts[-1]
-                        modifiers = [mod for mod in key_parts[:-1] if mod in modification_keys]
-                        to_sequence.append({
-                            "key_code": key_code,
-                            "repeat": False,
-                            "modifiers": modifiers
-                        })
-                manipulator.update({
-                    "to": to_sequence
-                })
-
-            elif key_type == 'osm':  # One-shot modifier
-                # key_data is e.g. "left_shift + left_command"
-                modifiers = [mod for mod in (key_data or '').split(' + ') if mod in modification_keys]
-                if not modifiers:
-                    continue
-                # Held, the key acts as the modifiers. Tapped, they apply to
-                # the next key pressed.
-                to_event: dict[str, object] = {"key_code": modifiers[0]}
-                if modifiers[1:]:
-                    to_event["modifiers"] = modifiers[1:]
-                manipulator.update({
-                    "to": [to_event],
-                    "to_if_alone": one_shot_events(modifiers),
-                    "parameters": one_shot_parameters()
-                })
-
-            elif key_type == 'shell':
-                manipulator.update({
-                    "to": [{"shell_command": key_data}]
-                })
-
-            elif key_type == 'conditional':
-                # Toggle variable between 0 and 1
-                var_name = key_data
-
-                # Create two manipulators for toggle behavior
-                # Manipulator 1: When var=0, set to 1
-                manipulator_on = manipulator.copy()
-                manipulator_on['conditions'] = list(manipulator_on['conditions'])
-                manipulator_on['conditions'].append({
-                    "type": "variable_if",
-                    "name": var_name,
-                    "value": 0
-                })
-                manipulator_on['to'] = [{"set_variable": {"name": var_name, "value": 1}}]
-                karabiner_rule['manipulators'].append(manipulator_on)
-
-                # Manipulator 2: When var=1, set to 0
-                manipulator_off = manipulator.copy()
-                manipulator_off['conditions'] = list(manipulator_off['conditions'])
-                manipulator_off['conditions'].append({
-                    "type": "variable_if",
-                    "name": var_name,
-                    "value": 1
-                })
-                manipulator_off['to'] = [{"set_variable": {"name": var_name, "value": 0}}]
-                karabiner_rule['manipulators'].append(manipulator_off)
-
-                # Skip the default append since we created our own manipulators
-                continue
-
-            karabiner_rule['manipulators'].append(manipulator)
-
+def build_rule(bindings: list[tuple[str, list[dict]]]) -> dict:
+    """The Karabiner rule made of binding_manipulators' output."""
+    karabiner_rule: dict = {
+        "description": RULE_DESCRIPTION,
+        "manipulators": [m for _, manipulators in bindings for m in manipulators],
+    }
+    if not config.enabled_flag:
+        karabiner_rule["enabled"] = False
     return karabiner_rule
 
 
-def set_enabled_flag():
-    """Set the enabled flag based on the current Karabiner configuration."""
+def yaml_to_karabiner(yaml_data: dict) -> dict:
+    """The Karabiner rule for a keyboard. Raises MergeError."""
+    return build_rule(binding_manipulators(yaml_data))
+
+
+def set_enabled_flag() -> None:
+    """At startup, read whether our rule is on. If karabiner.json can't be
+    read, the switch shows ON and the error banner says why."""
+    config.enabled_flag = True
     try:
-        config_data = load_karabiner_config()
-        selected_profile = get_selected_profile(config_data)
-
-        rules = selected_profile.get('complex_modifications', {}).get('rules', [])
-        rule = find_rule_by_description(rules, RULE_DESCRIPTION)
-
-        if rule:
-            config.enabled_flag = rule.get('enabled', True)
-        else:
-            print(f"Rule '{RULE_DESCRIPTION}' not found in the selected profile.")
-            config.enabled_flag = True
-    except Exception as e:
-        error_msg = f"Error reading enabled flag: {e}"
-        print(error_msg)
-        log_error("Failed to read enabled flag from Karabiner configuration", e)
-        # Default to True if we can't read the config
-        config.enabled_flag = True
+        rules = profile_rules(get_selected_profile(load_karabiner_config()))
+    except MergeError as e:
+        notices.report("Couldn't read Karabiner-Elements settings", str(e))
+        return
+    rule = find_rule_by_description(rules, RULE_DESCRIPTION)
+    if rule is None:
+        logger.info("Rule '%s' is not in the selected profile yet", RULE_DESCRIPTION)
+    else:
+        config.enabled_flag = bool(rule.get('enabled', True))
 
 
-def write_enabled_flag():
-    """Write the enabled flag back to the Karabiner configuration.
+def write_enabled_flag(enabled: bool) -> bool:
+    """Turn our rule on or off in karabiner.json.
 
-    Returns:
-        bool: True if write was successful, False otherwise.
+    If the rule isn't there yet nothing is written; the next merge uses
+    config.enabled_flag. Returns False, after showing why in the error
+    banner, if karabiner.json couldn't be changed.
     """
     try:
         config_data = load_karabiner_config()
-        selected_profile = get_selected_profile(config_data)
-
-        complex_mods = selected_profile.setdefault('complex_modifications', {})
-        rules = complex_mods.setdefault('rules', [])
-
+        rules = profile_rules(get_selected_profile(config_data))
         rule = find_rule_by_description(rules, RULE_DESCRIPTION)
-
-        if rule:
-            if config.enabled_flag:
-                rule.pop('enabled', None)  # Enabled is default
-            else:
-                rule['enabled'] = False
-            print(f"'enabled' flag for rule '{RULE_DESCRIPTION}' has been updated to {config.enabled_flag}.")
+        if rule is None:
+            logger.info("Rule '%s' not merged yet; not writing 'enabled'", RULE_DESCRIPTION)
+            return True
+        if enabled:
+            rule.pop('enabled', None)  # Enabled is the default
         else:
-            print(f"Rule '{RULE_DESCRIPTION}' not found. No changes were made.")
-
+            rule['enabled'] = False
         save_karabiner_config(config_data)
-        return True
-    except Exception as e:
-        error_msg = f"Error writing enabled flag: {e}"
-        print(error_msg)
-        log_error("Failed to write enabled flag to Karabiner configuration", e)
+    except MergeError as e:
+        notices.report(f"Couldn't turn the keyboard {'on' if enabled else 'off'}", str(e))
         return False
+    logger.info("Rule '%s' turned %s", RULE_DESCRIPTION, 'on' if enabled else 'off')
+    return True
 
 
 def fix_legacy_key_codes(node):
@@ -485,12 +489,13 @@ def fix_legacy_key_codes(node):
     return node
 
 
-def lint_rule(rule):
-    """Ask Karabiner-Elements whether it would accept rule.
+def lint_rules(rules: list[dict]) -> str | None:
+    """Ask Karabiner-Elements whether it would accept rules.
 
-    Returns Karabiner's error message if it would reject the rule, or None if
-    the rule is fine. Also returns None, with a warning in the log, when
-    karabiner_cli is missing or cannot run, so merging still works without it.
+    Returns Karabiner's error output if it would reject any of them, one
+    line per bad rule, or None if they are fine. Also returns None, with a
+    warning in the log, when karabiner_cli is missing or cannot run, so
+    merging still works without it.
     """
     if not os.path.isfile(KARABINER_CLI):
         logger.warning("Not checking the rule: %s not found", KARABINER_CLI)
@@ -498,8 +503,8 @@ def lint_rule(rule):
     try:
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'kbkeyboard.json')
-            with open(path, 'w') as f:
-                json.dump({'title': 'KarabinerKeyboard', 'rules': [rule]}, f)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'title': 'KarabinerKeyboard', 'rules': rules}, f)
             result = subprocess.run(
                 [KARABINER_CLI, '--lint-complex-modifications', path],
                 capture_output=True, text=True, timeout=LINT_TIMEOUT_SECONDS)
@@ -512,35 +517,53 @@ def lint_rule(rule):
     return output or f"karabiner_cli exited with status {result.returncode}"
 
 
-def merge_into_karabiner_config():
+def describe_lint_errors(output: str) -> str:
+    """Shorten karabiner_cli's output for the error banner.
+
+    '`Layer 1, key j` error: `to` entry error: `key_code` error: unknown
+    key_code: `"x"`' becomes 'Layer 1, key j: unknown key_code: "x"'. Lines
+    in another shape are kept as they are.
+    """
+    problems = []
+    for line in output.splitlines():
+        match = re.match(r'`([^`]*)` error: (.*)', line.strip())
+        if match:
+            line = f"{match[1]}: {match[2].rsplit('error: ', 1)[-1]}"
+        if line.strip():
+            problems.append(line.replace('`', '').strip())
+    return '; '.join(problems)
+
+
+MERGE_FAILED = "Couldn't merge the keyboard"
+WOULD_REJECT = "Karabiner-Elements would reject this keyboard"
+
+
+def merge_into_karabiner_config() -> bool:
     """Merge the open keyboard's rule into the Karabiner configuration file
     and make it the active keyboard.
 
-    Returns:
-        bool: True if merge was successful, False otherwise.
+    Returns False, after showing why in the error banner, if karabiner.json
+    was left unchanged.
     """
     try:
-        yaml_data = YAML_Config().data
-        new_rule = fix_legacy_key_codes(yaml_to_karabiner(yaml_data))
+        bindings = binding_manipulators(YAML_Config().data)
 
         # Karabiner rejects the whole karabiner.json if one rule is invalid,
         # keeps running the old settings and opens its settings window. Check
-        # first and leave the file alone if it would.
-        if new_rule['manipulators']:
-            lint_error = lint_rule(new_rule)
-            if lint_error is not None:
-                print(f"Karabiner would reject the rule, so it was not merged: {lint_error}")
-                log_error("Karabiner-Elements would reject this keyboard's rule, so "
-                          f"karabiner.json was not changed: {lint_error}")
-                return False
+        # first and leave the file alone if it would. Each key setting is
+        # checked as a rule of its own, so Karabiner's errors name the key.
+        lint_error = lint_rules([{'description': label, 'manipulators': manipulators}
+                                 for label, manipulators in bindings if manipulators])
+        if lint_error is not None:
+            logger.error("karabiner_cli rejected the rule:\n%s", lint_error)
+            notices.report(WOULD_REJECT, f"{describe_lint_errors(lint_error)}. "
+                                         "karabiner.json was not changed.")
+            return False
 
+        new_rule = build_rule(bindings)
         config_data = load_karabiner_config()
-        selected_profile = get_selected_profile(config_data)
-
-        complex_mods = selected_profile.setdefault('complex_modifications', {})
-        rules = complex_mods.setdefault('rules', [])
-
-        existing_rule = find_rule_by_description(rules, new_rule['description'])
+        rules = profile_rules(get_selected_profile(config_data))
+        existing_rule = find_rule_by_description(rules, RULE_DESCRIPTION)
 
         if not new_rule['manipulators']:
             # A keyboard with no key settings. Karabiner rejects the whole
@@ -550,21 +573,23 @@ def merge_into_karabiner_config():
             # no changes to any key.
             if existing_rule:
                 rules.remove(existing_rule)
-            print(f"No key settings: rule '{new_rule['description']}' removed from the selected profile.")
+            logger.info("No key settings: rule '%s' removed", RULE_DESCRIPTION)
         elif existing_rule:
-            index = rules.index(existing_rule)
-            rules[index] = new_rule
-            print(f"Rule '{new_rule['description']}' has been updated in the selected profile.")
+            rules[rules.index(existing_rule)] = new_rule
+            logger.info("Rule '%s' updated", RULE_DESCRIPTION)
         else:
             rules.append(new_rule)
-            print(f"Rule '{new_rule['description']}' has been added to the selected profile.")
+            logger.info("Rule '%s' added", RULE_DESCRIPTION)
 
         save_karabiner_config(config_data)
-        manager = keyboard_manager()
-        manager.set_active(manager.selected_id)
-        return True
-    except Exception as e:
-        error_msg = f"Error merging to Karabiner config: {e}"
-        print(error_msg)
-        log_error("Failed to merge YAML config to Karabiner configuration", e)
+    except MergeError as e:
+        notices.report(MERGE_FAILED, str(e))
         return False
+    except Exception as e:  # a bug: still turn the button red and say what failed
+        notices.report(MERGE_FAILED, f"{type(e).__name__}: {e}", traceback=True)
+        return False
+    notices.dismiss(MERGE_FAILED)
+    notices.dismiss(WOULD_REJECT)
+    manager = keyboard_manager()
+    manager.set_active(manager.selected_id)
+    return True

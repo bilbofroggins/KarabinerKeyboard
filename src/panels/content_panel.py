@@ -2,6 +2,7 @@ import pyray as ray
 
 from src.config import config
 from src.logic.keyboards import keyboard_manager
+from src.logic.notices import notices
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 from src.versions.update_view import UpdateView
@@ -11,6 +12,7 @@ from src.views.help_view import HelpView
 from src.views.keyboard_forms import KeyboardSettingsView, NewKeyboardView
 from src.views.keyboard_view import KeyboardView
 from src.views.layer_tabs_view import LayerTabsView
+from src.views.notice_view import NoticeView
 
 
 class ContentPanel(BaseView):
@@ -26,6 +28,7 @@ class ContentPanel(BaseView):
         self.updater = Updater()  # shared by the update banner and Help
         self.help_view = HelpView(self.updater)
         self.update_view = UpdateView(self.updater)
+        self.notice_view = NoticeView(notices)
         self.new_keyboard_view = NewKeyboardView(self.open_keyboard)
         self.keyboard_settings_view = KeyboardSettingsView(self.open_keyboard)
         self.shown_keyboard_id = keyboard_manager().selected_id
@@ -75,4 +78,11 @@ class ContentPanel(BaseView):
         elif option == "Help":
             self.help_view.draw_help(col, config.generic_padding)
 
-        self.update_view.draw_updates(0, left_panel_width, config.window_height, config.window_width)
+        # Banners stack up from the bottom-right corner: updates, then errors.
+        pad = config.generic_padding
+        right = config.window_width - pad
+        bottom = config.window_height - pad
+        top = self.update_view.draw(left_panel_width + pad, bottom, right)
+        if top != bottom:
+            bottom = top - pad
+        self.notice_view.draw(left_panel_width + pad, bottom, right)

@@ -3,9 +3,24 @@ import os
 
 import yaml
 
-from src.logic.yaml_io import write_yaml
+from src.logic.notices import describe_os_error, notices
+from src.logic.paths import tilde
+from src.logic.safe_write import copy_aside, move_aside, write_yaml
 
 logger = logging.getLogger(__name__)
+
+
+def _read_error_reason(error: Exception) -> str:
+    """A short reason a keyboard file couldn't be read, for the banner."""
+    if isinstance(error, yaml.MarkedYAMLError) and error.problem_mark is not None:
+        return f"Line {error.problem_mark.line + 1}: {error.problem or error.context}"
+    if isinstance(error, yaml.YAMLError):
+        return f"It isn't valid YAML ({error})"
+    if isinstance(error, UnicodeDecodeError):
+        return "It isn't UTF-8 text"
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror
+    return str(error)
 
 
 class YAML_Config:
@@ -17,6 +32,8 @@ class YAML_Config:
     _instance = None
     path: str
     data: dict
+    # Set when the file couldn't be read or moved aside, so saving would overwrite it.
+    save_blocked: bool
     overrides: dict
     types: dict
     simultaneous_overrides: dict
@@ -26,6 +43,7 @@ class YAML_Config:
             instance = super().__new__(cls)
             instance.path = ''
             instance.data = {'layers': {0: {}}}
+            instance.save_blocked = False
             instance._clear_caches()
             cls._instance = instance
             # Imported here: the manager imports this module too.
@@ -39,46 +57,91 @@ class YAML_Config:
         self.simultaneous_overrides = {}
 
     def load(self, path):
-        """Switch to the keyboard stored at path."""
-        from src.logic.keyboards import normalize_keyboard_data
+        """Switch to the keyboard stored at path.
+
+        Never raises. A file that can't be read is moved aside and the
+        keyboard opens empty; settings with the wrong shape are left out and
+        a copy of the file is kept. Both are shown in the error banner.
+        """
+        from src.logic.keyboards import clean_layers, normalize_keyboard_data
         self.path = path
+        self.save_blocked = False
         self._clear_caches()
+        file_id = os.path.splitext(os.path.basename(path))[0]
         try:
             with open(path, encoding='utf-8') as file:
                 data = yaml.safe_load(file)
         except FileNotFoundError:
             data = None
-        except (OSError, yaml.YAMLError) as e:
-            # Do not overwrite a file we could not read.
-            logger.error("Failed to load keyboard %s: %s", path, str(e))
-            raise
-        fallback_name = os.path.splitext(os.path.basename(path))[0]
-        self.data = normalize_keyboard_data(data, fallback_name)
-        if data is None:
-            self.save_yaml()
+        except (OSError, yaml.YAMLError, UnicodeDecodeError) as e:
+            data = None
+            self._set_aside_unreadable(file_id, e)
+        self.data = normalize_keyboard_data(data, file_id)
+        dropped = clean_layers(self.data)
+        if dropped:
+            self._keep_copy_of_dropped(dropped)
+        if (data is None or dropped) and not self.save_blocked:
+            self._save_or_report()
+
+    def _set_aside_unreadable(self, file_id: str, error: Exception) -> None:
+        title = f"Couldn't read keyboard '{file_id}'"
+        reason = _read_error_reason(error)
+        try:
+            moved_to = move_aside(self.path)
+        except OSError as e:
+            self.save_blocked = True
+            notices.report(title, f"{reason}. It couldn't be moved aside either "
+                                  f"({describe_os_error(e)}), so changes to it won't be saved.")
+            return
+        notices.report(title, f"{reason}. Moved it to {tilde(moved_to)} and opened "
+                              "the keyboard empty.")
+
+    def _keep_copy_of_dropped(self, dropped: list[str]) -> None:
+        title = f"Left out part of keyboard '{self.data['name']}'"
+        left_out = f"Couldn't read {'; '.join(dropped)}."
+        try:
+            copy = copy_aside(self.path)
+        except OSError as e:
+            self.save_blocked = True
+            notices.report(title, f"{left_out} Couldn't keep a copy of the file "
+                                  f"({describe_os_error(e)}), so changes won't be saved.")
+            return
+        notices.report(title, f"{left_out} The original file is kept at {tilde(copy)}.")
 
     def load_yaml(self):
         self.load(self.path)
 
     def save_yaml(self):
+        """Write the keyboard file. Raises OSError or yaml.YAMLError."""
+        if self.save_blocked:
+            raise PermissionError(f"{tilde(self.path)} couldn't be read, so it is not "
+                                  "overwritten")
+        write_yaml(self.path, self.data)
+
+    def _save_or_report(self) -> bool:
+        """Save after an edit. A failure goes to the error banner, not up to
+        the click handler; the edit stays on screen and the next save that
+        works writes it."""
         try:
-            write_yaml(self.path, self.data)
-        except OSError as e:
-            logger.error("Failed to save keyboard %s: %s", self.path, str(e))
-            raise
+            self.save_yaml()
+            return True
+        except (OSError, yaml.YAMLError) as e:
+            notices.report("Couldn't save the keyboard",
+                           f"{describe_os_error(e)}. The change shows here but isn't saved.")
+            return False
 
     def add_layer(self, layer):
         layer = int(layer)
         if layer not in self.data['layers']:
             self.data['layers'][layer] = {}
-            self.save_yaml()
+            self._save_or_report()
 
     def layers(self):
         return self.data.get('layers', {}).keys()
 
     def delete_layer(self, layer):
         del self.data['layers'][int(layer)]
-        self.save_yaml()
+        self._save_or_report()
 
     def save(self, layer, key, type, data, if_variable=None):
         cache_key = str(layer) + ':' + key
@@ -96,7 +159,7 @@ class YAML_Config:
             del self.types[cache_key]
         if int(layer) in self.simultaneous_overrides:
             del self.simultaneous_overrides[int(layer)]
-        self.save_yaml()
+        self._save_or_report()
 
     def get_if_variable(self, layer, key):
         """Get the 'if' variable for a key, if it exists."""
@@ -126,7 +189,7 @@ class YAML_Config:
         if cache_key in self.overrides:
             del self.overrides[cache_key]
 
-        self.save_yaml()
+        self._save_or_report()
 
     def key_type(self, layer, key_to_check):
         layer = int(layer)

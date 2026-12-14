@@ -1,22 +1,11 @@
 import logging
-import os
 import sys
 import traceback
 import warnings
 
-# Set up logging to file for debugging
-log_dir = os.path.expanduser('~/.config/karabiner_keyboard')
-os.makedirs(log_dir, exist_ok=True)
-log_file = os.path.join(log_dir, 'app.log')
+from src.logic.app_log import setup_logging
 
-logging.basicConfig(
-    level=logging.DEBUG,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(log_file),
-        logging.StreamHandler(sys.stdout)
-    ]
-)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 def main():

@@ -35,7 +35,7 @@ Variables allow you to create modes (like vim mode, gaming mode, etc.) where cer
 
 Then click "Merge to config" in the top right to merge it to the Karabiner-Elements config file, and you should be good to go!
 
-**Note**: Configuration and logs are stored in `~/.config/karabiner_keyboard/` (including `errors.log` and `update.log`).
+**Note**: Configuration and logs are stored in `~/.config/karabiner_keyboard/`: `app.log` for the app and `update.log` for updates. Errors also appear in a banner in the bottom-right corner; its "Show log" link opens `app.log`.
 
 ### Limitations
 The built-in layouts are US English (ANSI) Mac keyboards; other layouts need a layout file (see [LAYOUTS.md](LAYOUTS.md))

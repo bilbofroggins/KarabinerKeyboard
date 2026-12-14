@@ -2,6 +2,8 @@ import pytest
 
 from src.config import config
 from src.logic import keyboards, merge_kb_config
+from src.logic.notices import notices
+from src.logic.yaml_config import YAML_Config
 
 
 @pytest.fixture(autouse=True)
@@ -17,3 +19,5 @@ def isolate_real_config(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(config, 'kb_config_location', karabiner_json)
     monkeypatch.setattr(merge_kb_config, 'KARABINER_CONFIG_PATH', karabiner_json)
     monkeypatch.setattr(keyboards, '_manager', None)
+    monkeypatch.setattr(YAML_Config, '_instance', None)  # the open keyboard
+    notices.dismiss()  # a banner left by an earlier test
