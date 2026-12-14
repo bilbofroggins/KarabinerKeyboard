@@ -10,9 +10,12 @@ from src.panels.base_panel import BaseView
 
 
 class LayerTabsView(BaseView):
-    def __init__(self, layer):
+    def __init__(self, layer, on_layer_deleted):
+        """on_layer_deleted(layer, removed_keys) runs after a layer is deleted."""
         super().__init__()
         self.current_layer = layer
+        self.on_layer_deleted = on_layer_deleted
+        self.confirming_delete = None  # the layer whose tab asks "Delete?"
         self.merge_feedback_frame = 0
         self.merge_feedback_state = None  # None, 'success', or 'failure'
 
@@ -24,7 +27,7 @@ class LayerTabsView(BaseView):
 
     def click_callback(self, layer):
         self.current_layer[0] = layer
-        return
+        self.confirming_delete = None
 
     def draw_on_off_toggle(self, row, col):
         off_size = ray.measure_text("OFF", config.small_font_size)
@@ -66,9 +69,37 @@ class LayerTabsView(BaseView):
             draw_callback, hover_callback, click_callback
         )
 
+    def delete_layer(self, layer):
+        self.confirming_delete = None
+        removed = YAML_Config().delete_layer(layer)
+        self.on_layer_deleted(layer, removed)
+
+    def draw_delete_question(self, layer, row, col):
+        """Draw 'Delete Layer N? Yes No' in place of the layer's tab. Yes
+        also deletes the keys that switch to the layer."""
+        question = f"Delete Layer {layer}?"
+        size = config.small_font_size
+        gap = config.small_padding * 2
+        width = (ray.measure_text(question, size) + gap
+                 + DrawingHelper.measure_unicode_plus_text("Yes", size) + gap
+                 + DrawingHelper.measure_unicode_plus_text("No", size))
+        ray.draw_rectangle(col - config.small_padding, row - config.small_padding,
+                           width + config.small_padding * 2, size + config.small_padding * 2,
+                           config.error_color)
+        ray.draw_text(question, col, row, size, ray.WHITE)
+        col += ray.measure_text(question, size) + gap
+        col += DrawingHelper.clickable_link("Yes", row, col, size, ray.WHITE,
+                                            self.delete_layer, [layer]) + gap
+        col += DrawingHelper.clickable_link("No", row, col, size, ray.WHITE,
+                                            self.cancel_delete, [])
+        return (row + size, col)
+
+    def cancel_delete(self):
+        self.confirming_delete = None
+
     def draw_tab(self, layer_name, row, col, bg_color, current_layer = None):
         def click_callback(layer):
-            YAML_Config().delete_layer(layer)
+            self.confirming_delete = layer
 
         layer = 0 if layer_name == "Default" else int(layer_name.split("Layer ")[1])
         text_width = ray.measure_text(layer_name, config.small_font_size)
@@ -110,6 +141,9 @@ class LayerTabsView(BaseView):
         last_row, last_col = self.draw_layer_text(row, col)
 
         for layer in YAML_Config().layers():
+            if layer == self.confirming_delete:
+                _, last_col = self.draw_delete_question(layer, row, last_col + config.small_padding*2)
+                continue
             layer_name = "Layer " + str(layer) if layer > 0 else "Default"
             width = ray.measure_text(layer_name, config.small_font_size)
             result = DrawingHelper.generic_clickable(

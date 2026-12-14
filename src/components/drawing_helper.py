@@ -1,8 +1,9 @@
 import pyray as ray
+
+import src.panels.global_vars as g
 from src.config import config
 from src.devices.mouse_controller import MouseController
 from src.panels.click_handler import ClickHandler
-import src.panels.global_vars as g
 
 
 class DrawingHelper:
@@ -102,8 +103,19 @@ class DrawingHelper:
             return (r, c)
 
     @staticmethod
-    def button(text, pressed, row, col, font_size, click_callback, click_args=None):
+    def button(text, pressed, row, col, font_size, click_callback, click_args=None,
+               enabled=True):
+        """Draw a button and return its width. A button that isn't enabled is
+        greyed out and can't be clicked."""
         text_width = ray.measure_text(text, font_size)
+        if not enabled:
+            ray.draw_rectangle(col, row,
+                               text_width + config.small_padding * 2,
+                               font_size + config.small_padding * 2,
+                               config.disabled_color)
+            ray.draw_text(text, col + config.small_padding, row + config.small_padding, font_size,
+                          ray.GRAY)
+            return text_width + config.small_padding * 2
 
         def draw_callback(row, col):
             ray.draw_rectangle(col, row,

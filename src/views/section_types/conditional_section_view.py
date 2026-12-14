@@ -15,12 +15,26 @@ class ConditionalSectionView(BaseView):
         self.variable_input = TextInput()
         self.mode = 'get'  # 'get' or 'toggle'
 
+    def key_is_bound(self) -> bool:
+        layer, key = self.current_key[0].split(':')
+        return bool(YAML_Config().key_type(layer, key))
+
+    def can_submit(self) -> bool:
+        if not self.variable_input.get_text().strip():
+            return False
+        # 'Get' adds a condition to what the key already does.
+        return self.mode == 'toggle' or self.key_is_bound()
+
+    def remove_condition(self):
+        layer, key = self.current_key[0].split(':')
+        YAML_Config().set_if_variable(layer, key, None)
+        self.reset_current_key_callback()
+
     def submit(self):
         """Save the conditional configuration."""
-        variable_name = self.variable_input.get_text().strip()
-        if not variable_name:
+        if not self.can_submit():
             return
-
+        variable_name = self.variable_input.get_text().strip()
         layer, key = self.current_key[0].split(':')
 
         if self.mode == 'get':
@@ -59,8 +73,20 @@ class ConditionalSectionView(BaseView):
 
         row += config.font_size + config.generic_padding
 
-        # Confirm button
-        DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [])
+        if self.mode == 'get' and not self.key_is_bound():
+            hint = "Get needs a key that does something. Set that up in another tab first."
+            DrawingHelper.draw_unicode_plus_text(hint, row, col, config.small_font_size, config.hint_color)
+            row += config.small_font_size + config.generic_padding
+
+        width = DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [],
+                                     enabled=self.can_submit())
+
+        layer, key = self.current_key[0].split(':')
+        if YAML_Config().get_if_variable(layer, key) is not None:
+            DrawingHelper.clickable_link(
+                "Remove condition", row + config.small_padding,
+                col + width + config.generic_padding, config.font_size, ray.MAROON,
+                self.remove_condition, [])
 
     def reset_values(self):
         """Clear inputs."""

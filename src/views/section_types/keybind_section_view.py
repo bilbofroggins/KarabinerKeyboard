@@ -1,13 +1,14 @@
 import pyray as ray
 
+import src.panels.global_vars as g
 from src.components.drawing_helper import DrawingHelper
 from src.config import config
+from src.devices.key_recorder import KeyRecorder
 from src.devices.keyboard_controller import KeyboardController
 from src.logic.global_state import GlobalState
 from src.logic.key_codes import display_label
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
-import src.panels.global_vars as g
 
 
 class KeybindSectionView(BaseView):
@@ -18,9 +19,11 @@ class KeybindSectionView(BaseView):
         self.reset_current_key_callback = reset_current_key_callback
         self.current_key = current_key
         self.trail = []
-        self.keys_held_down = set()
+        self.recorder = KeyRecorder()
 
     def submit(self):
+        if not self.state:
+            return
         save_type = 'single' if len(self.state) == 1 else 'multi'
         if save_type == 'single':
             save_data = ' + '.join(self.state[0])
@@ -69,9 +72,9 @@ class KeybindSectionView(BaseView):
             )
     def add_keys_held_down(self):
         if GlobalState().input_focus == 'edit_view':
-            keys = KeyboardController.listen_to_keys()
-            if keys:
-                self.state.append(keys)
+            self.state.extend(KeyboardController.record(self.recorder))
+        else:
+            self.recorder.reset()
 
     def draw_section(self, row, col):
         row += config.small_padding
@@ -99,10 +102,12 @@ class KeybindSectionView(BaseView):
         col += config.font_size + config.generic_padding
 
         row -= config.small_padding
-        DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [])
+        DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [],
+                             enabled=bool(self.state))
 
     def reset_values(self):
         self.state = []
+        self.recorder.reset()
 
     def set_values(self, current_key):
         self.reset_values()

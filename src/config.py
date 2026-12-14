@@ -24,6 +24,7 @@ class config:
     secondary_color = (0, 121, 241, 255)       # BLUE
     background_color = (130, 130, 130, 255)    # GRAY
     disabled_color = (200, 200, 200, 255)      # LIGHTGRAY
+    hint_color = (60, 60, 60, 255)             # help text; ray.GRAY is the background
     ask_save_color = (0, 121, 241, 255)        # BLUE
     
     button_color = (221, 148, 224, 255)

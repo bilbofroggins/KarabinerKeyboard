@@ -44,7 +44,8 @@ class ShellSectionView(BaseView):
             self.text_input.is_focused = True
 
         # Draw confirm button
-        DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [])
+        DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [],
+                             enabled=bool(self.text_input.get_text().strip()))
 
     def reset_values(self):
         """Clear the text input."""

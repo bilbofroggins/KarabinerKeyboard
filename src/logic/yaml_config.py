@@ -23,6 +23,17 @@ def _read_error_reason(error: Exception) -> str:
     return str(error)
 
 
+def layer_target(key_type: object, data: object) -> int | None:
+    """The layer a layer key (MO, LT or TO) switches to, or None for any
+    other key. data is the layer number, or 'number|tap key'."""
+    if not isinstance(key_type, str) or not key_type.startswith('layer|'):
+        return None
+    try:
+        return int(str(data).partition('|')[0])
+    except ValueError:
+        return None
+
+
 class YAML_Config:
     """The layers of the keyboard that is open in the editor.
 
@@ -150,26 +161,51 @@ class YAML_Config:
     def layers(self):
         return self.data.get('layers', {}).keys()
 
-    def delete_layer(self, layer):
-        del self.data['layers'][int(layer)]
+    def keys_going_to(self, layer) -> list[tuple[int, str]]:
+        """(layer, key) of each key on another layer that switches to layer."""
+        layer = int(layer)
+        return [(number, key)
+                for number, keys in self.data['layers'].items() if number != layer
+                for key, setting in keys.items()
+                if layer_target(setting.get('type'), setting.get('data')) == layer]
+
+    def delete_layer(self, layer) -> list[tuple[int, str]]:
+        """Delete a layer and the keys that switch to it, and return those keys.
+
+        A key left pointing at a deleted layer would turn on a layer variable
+        that nothing turns off, and every key on the layers below checks
+        that it is off.
+        """
+        layer = int(layer)
+        removed = self.keys_going_to(layer)
+        for number, key in removed:
+            del self.data['layers'][number][key]
+        self.data['layers'].pop(layer, None)
+        self._clear_caches()
         self._save_or_report()
+        return removed
 
     def save(self, layer, key, type, data, if_variable=None):
-        cache_key = str(layer) + ':' + key
-        if type is None:
-            if key in self.data['layers'][int(layer)]:
-                del self.data['layers'][int(layer)][key]
-        else:
-            self.data['layers'][int(layer)][key] = {'type': type, 'data': data}
-            if if_variable:
-                self.data['layers'][int(layer)][key]['if'] = if_variable
+        """Set what a key does. type None removes the key's setting.
 
-        if cache_key in self.overrides:
-            del self.overrides[cache_key]
-        if cache_key in self.types:
-            del self.types[cache_key]
-        if int(layer) in self.simultaneous_overrides:
-            del self.simultaneous_overrides[int(layer)]
+        Only 'type' and 'data' change: a condition ('if') or app list ('app')
+        the key already has is kept. A layer key whose layer doesn't exist
+        yet creates it.
+        """
+        layers = self.data['layers']
+        keys = layers[int(layer)]
+        if type is None:
+            keys.pop(key, None)
+        else:
+            setting = {**keys.get(key, {}), 'type': type, 'data': data}
+            if if_variable:
+                setting['if'] = if_variable
+            keys[key] = setting
+            target = layer_target(type, data)
+            if target is not None:
+                layers.setdefault(target, {})
+
+        self._clear_caches()
         self._save_or_report()
 
     def get_if_variable(self, layer, key):
@@ -208,8 +244,7 @@ class YAML_Config:
         if cache_key in self.types:
             return self.types[cache_key]
 
-        layers = self.data.get('layers', {})
-        layer_data = layers[layer]
+        layer_data = self.data.get('layers', {}).get(layer, {})
         if key_to_check in layer_data:
             value = layer_data[key_to_check]
             self.types[cache_key] = value['type']
@@ -223,8 +258,7 @@ class YAML_Config:
         if cache_key in self.overrides:
             return self.overrides[cache_key]
 
-        layers = self.data.get('layers', {})
-        layer_data = layers[layer]
+        layer_data = self.data.get('layers', {}).get(layer, {})
         if key_to_check in layer_data:
             value = layer_data[key_to_check]
             if value['type'] == 'single':
@@ -251,8 +285,7 @@ class YAML_Config:
             return self.simultaneous_overrides[layer]
 
         ret = {}
-        layers = self.data.get('layers', {})
-        layer_data = layers[layer]
+        layer_data = self.data.get('layers', {}).get(layer, {})
         for key, value in layer_data.items():
             key_list = key.split(',')
             if len(key_list) > 1:

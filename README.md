@@ -16,19 +16,21 @@ For the latest release, please check the [Releases](https://github.com/bilbofrog
 
 From the Keyboard panel, press the keys you want to change, or click on the key. You can configure keys using several types:
 
-**Keybinding**: Override the key with a single sequence or an array of "to" sequences.
+**Keybinding**: Override the key with a single sequence or an array of "to" sequences. Type the keys to send: each key is one step, with any modifiers you hold, so typing `a` then `b` sends `a` then `b`.
 
 **Layer**: Create keyboard layers with different activation modes:
 * Layer|MO = Momentary (layer activates while holding the key, resets when released)
 * Layer|LT = Layer with Tap (momentary layer, but taps the key if no layer keys were pressed). If the tap is only modifiers (e.g. just ⇧), tapping the key is a one-shot: the modifiers apply to the next key you press
 * Layer|TO = Toggle (one tap toggles the layer on; use another key to toggle back)
 
+Pick "New Layer" to send the key to a layer that doesn't exist yet; it is created when you confirm. Deleting a layer (the x on its tab) also deletes the keys that switch to it.
+
 **One-Shot**: Pick one or more modifiers. Hold the key and it acts as those modifiers. Tap it and they apply to the next key you press only. While a one-shot is waiting, Karabiner-Elements shows an indicator on screen (you can hide it in its Settings > UI).
 
 **Shell**: Execute shell commands when a key is pressed.
 
 **Conditional**: Use variables to create dynamic behavior:
-* **Get mode**: Make a key only activate when a variable is true (adds an `if` condition)
+* **Get mode**: Make a key only activate when a variable is true (adds an `if` condition to what the key already does; "Remove condition" takes it off)
 * **Toggle mode**: Make a key toggle a variable between true/false
 
 Variables allow you to create modes (like vim mode, gaming mode, etc.) where certain keys only work when that mode is active, and other keys toggle the modes on/off.

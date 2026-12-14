@@ -2,18 +2,6 @@
 
 Most urgent first. Line numbers are as of commit 26ec74e.
 
-- Stop the editor from losing bindings.
-  - Saving a key drops its `if` condition and `app` list (`src/logic/yaml_config.py:51`). Update `type` and `data` on the existing entry instead of replacing it.
-  - Confirm with nothing entered saves `multi: []`, which disables the key (`keybind_section_view.py:24`). On the Layer tab it deletes the existing binding, because that tab's state only loads when it's the visible tab (`layer_section_view.py:28-32`, `edit_view.py:56-60`). Disable Confirm when nothing is entered.
-  - Deleting a layer:
-    - It happens with no confirmation.
-    - The caches aren't cleared, so a new layer with the same number shows the old bindings.
-    - Deleting the layer you're on and then saving a key crashes with a `KeyError` (`yaml_config.py:41-43`, `layer_tabs_view.py:67-68`).
-    - Also warn about MO/LT/TO keys that point at the deleted layer.
-  - "New Layer" creates a layer before Confirm, one per click, and numbers it from the leftover loop variable instead of `max(layers) + 1` (`layer_section_view.py:21-22`, `:53`).
-  - A condition "Get" on an unbound key silently does nothing, and there's no way to remove a condition (`conditional_section_view.py:21-33`, `yaml_config.py:76-78`).
-  - Combos keep only the last non-modifier key, so `"a + b"` becomes `b` (`merge_kb_config.py:228-229`, `:300-302`).
-
 - Decide on and fix layer behaviour in the generated rule (`src/logic/merge_kb_config.py`).
   - Fall-through needs a decision. Today a key with no binding on the active layer sends its normal key, but layer-0 *remaps* don't carry up. I checked this by running `yaml_to_karabiner`. Layer-0 rules require every `layerN == 0` (`build_conditions`, `:87-119`), so with caps_lock→escape on layer 0, holding an LT key makes caps lock send plain caps lock. QMK-style transparency would mean also emitting each lower-layer binding under a higher layer's conditions when that layer doesn't bind the key.
   - TO puts the original key in `to` (`:284-296`), so each tap types the key and also switches layer. Nothing returns from the target layer unless it has a TO 0 key. Leave `to` out (or use `vk_none`) when there's no custom key, and offer a TO 0 key or warn.

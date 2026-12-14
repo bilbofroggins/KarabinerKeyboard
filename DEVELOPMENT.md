@@ -152,8 +152,12 @@ After all drawing completes, `handle_clicks()` pops one callback and fires it if
 
 ```python
 DrawingHelper.clickable_link("Clear Key", row, col, config.font_size, ray.MAROON, self.clear_key, [])
-DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [])
+DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [],
+                     enabled=bool(self.state))  # greyed out and not clickable when False
 ```
+
+An editor tab greys out its Confirm until something is entered, so Confirm
+never saves an empty binding. "Clear Key" is the way to remove one.
 
 For custom hover/click behavior, use `DrawingHelper.generic_clickable()` with separate draw/hover/click callbacks.
 
@@ -163,10 +167,38 @@ For custom hover/click behavior, use `DrawingHelper.generic_clickable()` with se
 
 ```python
 KeyboardController.update()        # called once per frame
-KeyboardController.listen_to_keys() # returns captured key sequence or None
+KeyboardController.listen_to_keys() # keys pressed together, once one is let go
+KeyboardController.record(recorder) # binding steps typed this frame
 MouseController.set_hand_mouse(True)
 MouseController.draw()              # resets cursor each frame
 ```
+
+The two ways of reading keys differ on purpose:
+
+- `listen_to_keys()` picks which key to edit. Keys held together are one
+  answer, so pressing `j` and `k` together selects the chord `j,k`.
+- `record()` records what a key sends, using a `KeyRecorder`
+  (`src/devices/key_recorder.py`). Each non-modifier key is its own step, with
+  the modifiers held when it went down, so typing `a` then `b` gives two steps
+  even when `b` goes down before `a` comes up. Modifiers pressed and let go on
+  their own are a step too (`left_command`). A step therefore has at most one
+  non-modifier key, which is all a Karabiner `to` event can send.
+
+## Editing a Keyboard
+
+`YAML_Config` (`src/logic/yaml_config.py`) holds the open keyboard and saves
+it after every change.
+
+- `save()` changes only a key's `type` and `data`. Its `if` condition and
+  `app` list (the latter only set by hand) are kept. Saving a layer key whose
+  layer doesn't exist yet creates that layer, so a "New Layer" picked in the
+  Layer tab appears only once the key is confirmed.
+- `delete_layer()` also deletes every key that switches to that layer
+  (`keys_going_to()`). Such a key would turn on a layer variable that nothing
+  turns off, and every key on the layers below only works while it is off. The
+  layer tab asks "Delete Layer N? Yes No" first.
+- Every change clears the lookup caches (`types`, `overrides`,
+  `simultaneous_overrides`), which the keyboard reads each frame.
 
 ## Configuration
 

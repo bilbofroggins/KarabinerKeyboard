@@ -21,10 +21,10 @@ class ContentPanel(BaseView):
         self.list_panel = list_panel
         self.background_color = config.background_color
         self.layer = [0]
-        self.current_key = [None]
+        self.current_key: list[str | None] = [None]  # 'layer:key' being edited
         self.keyboard_view = KeyboardView(self.layer, self.current_key)
         self.edit_view = EditView(self.current_key)
-        self.layer_tabs_view = LayerTabsView(self.layer)
+        self.layer_tabs_view = LayerTabsView(self.layer, self.layer_deleted)
         self.updater = Updater()  # shared by the update banner and Help
         self.help_view = HelpView(self.updater)
         self.update_view = UpdateView(self.updater)
@@ -37,6 +37,16 @@ class ContentPanel(BaseView):
     def open_keyboard(self, keyboard_id: str) -> None:
         """Select a keyboard and show its editor."""
         self.list_panel.open_keyboard(keyboard_id)
+
+    def layer_deleted(self, layer: int, removed: list[tuple[int, str]]) -> None:
+        """Leave a deleted layer, and close the editor if its key is gone."""
+        if self.layer[0] == layer:
+            self.layer[0] = 0
+        editing = self.current_key[0]
+        if editing is not None:
+            key_layer, key = editing.split(':')
+            if int(key_layer) == layer or (int(key_layer), key) in removed:
+                self.edit_view.reset_current_key()
 
     def sync_selection(self) -> None:
         """Reset editor state when the keyboard or the screen changes."""

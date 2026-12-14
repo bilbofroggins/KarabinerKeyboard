@@ -1,5 +1,3 @@
-import pyray as ray
-
 from src.components.drawing_helper import DrawingHelper
 from src.config import config
 from src.logic.yaml_config import YAML_Config
@@ -32,7 +30,7 @@ class OSMSectionView(BaseView):
 
     def draw_section(self, row, col):
         hint = "Tap: the next key gets these modifiers. Hold: they act as normal modifiers."
-        DrawingHelper.draw_unicode_plus_text(hint, row, col, config.small_font_size, ray.GRAY)
+        DrawingHelper.draw_unicode_plus_text(hint, row, col, config.small_font_size, config.hint_color)
         row += config.small_font_size + config.generic_padding
 
         for mod_key in self.state:
@@ -45,7 +43,8 @@ class OSMSectionView(BaseView):
             col += config.small_padding
 
         col += config.generic_padding
-        DrawingHelper.button("Confirm", False, row, col, config.small_font_size, self.submit, [])
+        DrawingHelper.button("Confirm", False, row, col, config.small_font_size, self.submit, [],
+                             enabled=any(self.state.values()))
 
     def reset_values(self):
         self.state = {"Shift": False, "Opt": False, "Ctrl": False, "Cmd": False}
