@@ -39,6 +39,11 @@ Then click "Merge to config" in the top right to merge it to the Karabiner-Eleme
 
 **Note**: Configuration and logs are stored in `~/.config/karabiner_keyboard/`: `app.log` for the app and `update.log` for updates. Errors also appear in a banner in the bottom-right corner; its "Show log" link opens `app.log`.
 
+### Usage statistics
+Each time the app starts or installs an update, it sends one anonymous message to the developer: a random ID made the first time (kept in `~/.config/karabiner_keyboard/.analytics_id`), what happened (launch, update started, update finished), your Mac's chip (arm64 or x86_64), the macOS version and the app version. Nothing about your keyboards, keys or files. It goes to a Google Apps Script web app. Google's servers see your IP address, as with any web request, but Apps Script doesn't pass it on to the script, so it isn't recorded.
+
+The first launch shows a banner about this. Click "Turn off" there or in Help to stop it; that also deletes the random ID, and the choice is saved in `~/.config/karabiner_keyboard/settings.yaml`. Nothing is sent either when the `DO_NOT_TRACK` environment variable is set to anything but `0`. For an app opened from Finder, run `launchctl setenv DO_NOT_TRACK 1`, then quit and reopen the app (this lasts until you log out).
+
 ### Limitations
 The built-in layouts are US English (ANSI) Mac keyboards; other layouts need a layout file (see [LAYOUTS.md](LAYOUTS.md))
 Some assumptions are made

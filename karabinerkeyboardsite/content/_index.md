@@ -45,3 +45,7 @@ description: "A QMK-like alternative to the normal Karabiner UI."
     <img src="videos/sample_recording.mov" alt="Simultaneous Keys Demo" width="100%">
   </div>
 </div>
+
+## Privacy
+
+Each launch and update sends one anonymous message: a random ID, your Mac's chip, the macOS version and the app version. Nothing about your keyboards. The first launch says so in a banner, where you can turn it off; you can also turn it off in Help, or set `DO_NOT_TRACK=1`.

@@ -1,3 +1,4 @@
+from src import analytics
 from src.components.banner import Banner, draw_banner
 from src.logic.app_log import open_log
 from src.logic.notices import Notices
@@ -17,4 +18,18 @@ class NoticeView:
             return bottom
         banner = Banner(notice.title, notice.detail, links=[("Show log", open_log)],
                         on_close=self.notices.dismiss)
+        return draw_banner(banner, left_limit, bottom, right)
+
+
+class StatisticsNoticeView:
+    """The banner that says usage statistics are sent, until it is closed or
+    they are turned off (see src/analytics.py)."""
+
+    def draw(self, left_limit: int, bottom: int, right: int) -> int:
+        if not analytics.notice_due():
+            return bottom
+        banner = Banner("Anonymous usage statistics",
+                        f"{analytics.what_is_sent(True)} Turn it off below or in Help.",
+                        links=[("Turn off", analytics.turn_off)],
+                        on_close=analytics.notice_seen)
         return draw_banner(banner, left_limit, bottom, right)

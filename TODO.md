@@ -17,9 +17,6 @@ Most urgent first. Line numbers are as of commit 26ec74e.
   - The app has never run on macOS 11-14. raylib's arm64 wheel is tagged macOS 15, but every binary in the app declares macOS 11.0 (arm64) or 10.15 (x86_64) in its load commands, raylib's included, and the build checks that. Only a run on an older macOS is missing.
   - Stop uploading `KarabinerKeyboard.zip` (`LEGACY_ZIP` in `src/app_identity.py`) once Intel copies of 0.1.11–0.1.13 have updated. Their updater falls back to that file, which is the arm64 build, if its check for the `-intel` zip fails. The updater since 0.1.14 never gives it to an Intel Mac. Dropping it means apps up to 0.1.10 can only be updated by hand.
 
-- Disclose telemetry and add an opt-out.
-  `track_event("app_launch")` (`src/main.py:47-48`) runs on every launch. It sends a persistent anonymous ID (`~/.config/karabiner_keyboard/.analytics_id`), the architecture, macOS version and app version to a Google Apps Script URL (`src/config.py:38`), which also sees the IP address. The README and the site don't mention it, and it can only be turned off by editing the source. Add a note, a toggle in Help, and an environment variable such as `KBK_NO_TELEMETRY`.
-
 - Shell commands can't find Homebrew tools. Wait until someone runs into it.
   - Karabiner runs `shell_command` with `/bin/sh -c` and very few environment variables, so PATH is `/usr/bin:/bin:/usr/sbin:/sbin` (Karabiner docs: "to.shell_command" and "Set environment variables"). A key bound to `yabai -m window --focus next` fails without any message; `/opt/homebrew/bin/yabai` works.
   - Ideas: a hint under the Shell box; a check that suggests the full path when the first word is in `/opt/homebrew/bin` or `/usr/local/bin`; or adding those to PATH at merge. Karabiner's own fix is a PATH line in `/Library/Application Support/org.pqrs/config/karabiner_environment`, which needs sudo.

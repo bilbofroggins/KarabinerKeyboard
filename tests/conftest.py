@@ -1,8 +1,10 @@
 import pytest
 
+from src import analytics
 from src.config import config
 from src.logic import keyboards, merge_kb_config
 from src.logic.notices import notices
+from src.logic.settings import settings
 from src.logic.yaml_config import YAML_Config
 
 
@@ -25,4 +27,11 @@ def isolate_real_config(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(merge_kb_config, 'KARABINER_CONFIG_PATH', karabiner_json)
     monkeypatch.setattr(keyboards, '_manager', None)
     monkeypatch.setattr(YAML_Config, '_instance', None)  # the open keyboard
+    monkeypatch.setattr(settings, '_data', None)  # read settings.yaml afresh
+    monkeypatch.setattr(settings, '_unreadable', False)
+    monkeypatch.delenv('DO_NOT_TRACK', raising=False)
+
+    def no_sending(url: str, body: str) -> None:  # BaseException: not swallowed
+        pytest.fail(f"a test tried to send usage statistics: {body}")
+    monkeypatch.setattr(analytics, '_post', no_sending)
     notices.dismiss()  # a banner left by an earlier test

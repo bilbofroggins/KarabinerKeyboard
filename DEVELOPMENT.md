@@ -9,7 +9,7 @@ src/
 ├── main.py                  # Entry point, logging setup, bootstrap
 ├── config.py                # Central config class (colors, sizes, paths)
 ├── window.py                # MyApp: raylib window init and game loop
-├── analytics.py             # Telemetry (fire-and-forget)
+├── analytics.py             # Usage statistics (see "Usage Statistics")
 ├── components/              # Reusable drawing primitives (DrawingHelper, TextInput)
 ├── devices/                 # Input controllers (keyboard, mouse)
 ├── logic/                   # Core business logic (YAML config, Karabiner merge, events)
@@ -238,6 +238,19 @@ color = config.button_color  # RGBA tuples: (r, g, b, a)
 
 Colors are stored as RGBA tuples instead of `pyray.Color` to avoid importing `pyray` at module load time. The `config` class holds UI constants (sizes, padding, colors) and file paths.
 
+Choices the user makes for the whole app go in `~/.config/karabiner_keyboard/settings.yaml`, through `settings.get(key, default)` and `settings.update(**changes)` (`src/logic/settings.py`). `update` keeps keys it doesn't know, writes with `write_yaml`, and returns False after showing why if it can't save. Read paths from `config` at call time, not import time, so the test fixture's temporary `app_config_dir` applies.
+
+## Usage Statistics
+
+`src/analytics.py` sends `app_launch` (`main.py`), `update_started` and `update_completed` (`src/versions/updater.py`) to `config.telemetry_url` on a background thread. Its docstring lists exactly what is sent. `off_reason()` decides; nothing is sent when it returns a reason:
+
+- `"running from source"`: `sys.frozen` isn't set, so `task run` and the tests never send.
+- `"DO_NOT_TRACK is set"`: any value but empty or `0`.
+- `"turned off"`: `telemetry: false` in `settings.yaml`, from the banner or Help. Turning it off also deletes `.analytics_id`.
+- `"settings.yaml can't be read"`: fail closed rather than override a choice we can't read.
+
+While it's on, `StatisticsNoticeView` (`src/views/notice_view.py`) shows a banner until it's closed (`telemetry_notice_seen: true`). `tests/conftest.py` replaces `analytics._post` with a test failure, so a test can't send anything; `tests/test_analytics.py` pretends to be the built app and records what would be sent. Keep the README's "Usage statistics" section in step with what is sent.
+
 ## File I/O
 
 **YAML** (user configuration):
@@ -272,7 +285,7 @@ if cache_key in self.overrides:
 - **Writing files:** Use `write_text`/`write_yaml` from `src/logic/safe_write.py`: temp file in the same folder, fsync, `os.replace`. They follow symlinks and keep the file mode, so `karabiner.json` stays 0600.
 - **Keyboard files:** `YAML_Config.load()` never raises. A file it can't parse is moved aside to `<name>.yaml.broken` and the keyboard opens empty; key settings with the wrong shape are left out by `clean_layers()` and the original file is copied aside. Both go to the banner. If the file can't be moved aside, `save_blocked` stops it being overwritten. Key codes saved by 0.1.12 and older (`delete`, `keypad_divide`, ...; see `LEGACY_KEY_CODE_FIXES` in `src/logic/key_codes.py`) are renamed in memory by `rename_legacy_key_codes()`, so the file only changes on the next save. Merging also renames them, as a safety net for hand-edited files.
 - **Merging:** `merge_into_karabiner_config()` raises nothing; it returns False after reporting why. Each key setting is linted with `karabiner_cli` as a rule of its own, so Karabiner's errors name the key (`Layer 1, key j: unknown key_code ...`). `karabiner.json` is only written when every key setting passes.
-- **Telemetry/non-critical:** `try/except Exception: pass` to silently swallow failures.
+- **Usage statistics:** `_send_telemetry` logs a failure at `DEBUG` and never shows it; they are not the user's problem.
 
 ## Logging
 

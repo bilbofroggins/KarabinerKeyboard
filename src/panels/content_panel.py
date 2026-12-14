@@ -12,7 +12,7 @@ from src.views.help_view import HelpView
 from src.views.keyboard_forms import KeyboardSettingsView, NewKeyboardView
 from src.views.keyboard_view import KeyboardView
 from src.views.layer_tabs_view import LayerTabsView
-from src.views.notice_view import NoticeView
+from src.views.notice_view import NoticeView, StatisticsNoticeView
 
 
 class ContentPanel(BaseView):
@@ -29,6 +29,7 @@ class ContentPanel(BaseView):
         self.help_view = HelpView(self.updater)
         self.update_view = UpdateView(self.updater)
         self.notice_view = NoticeView(notices)
+        self.statistics_notice_view = StatisticsNoticeView()
         self.new_keyboard_view = NewKeyboardView(self.open_keyboard)
         self.keyboard_settings_view = KeyboardSettingsView(self.open_keyboard)
         self.shown_keyboard_id = keyboard_manager().selected_id
@@ -88,11 +89,12 @@ class ContentPanel(BaseView):
         elif option == "Help":
             self.help_view.draw_help(col, config.generic_padding)
 
-        # Banners stack up from the bottom-right corner: updates, then errors.
+        # Banners stack up from the bottom-right corner: updates, errors, then
+        # the one-time note about usage statistics.
         pad = config.generic_padding
         right = config.window_width - pad
         bottom = config.window_height - pad
-        top = self.update_view.draw(left_panel_width + pad, bottom, right)
-        if top != bottom:
-            bottom = top - pad
-        self.notice_view.draw(left_panel_width + pad, bottom, right)
+        for view in (self.update_view, self.notice_view, self.statistics_notice_view):
+            top = view.draw(left_panel_width + pad, bottom, right)
+            if top != bottom:
+                bottom = top - pad
