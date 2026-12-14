@@ -1,0 +1,17 @@
+{
+  "name": "karabinerkeyboard-telemetry",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that receives KarabinerKeyboard's anonymous usage statistics",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "workerd": false,
+    "fsevents": false
+  }
+}

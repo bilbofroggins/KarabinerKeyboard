@@ -9,3 +9,4 @@ CLAUDE.md
 AGENTS.md
 *.egg-info
 KarabinerKeyboard*.zip
+.task/

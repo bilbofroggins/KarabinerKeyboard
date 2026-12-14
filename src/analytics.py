@@ -1,12 +1,16 @@
 """Anonymous usage statistics.
 
 Each launch and each update sends one small message to config.telemetry_url,
-a Google Apps Script web app: the event ('app_launch', 'update_started' or
+a Cloudflare Worker (telemetry/): the event ('app_launch', 'update_started' or
 'update_completed'), a random ID kept in ~/.config/karabiner_keyboard/.analytics_id,
 the CPU architecture, the macOS version and the app version. Nothing about
-keyboards, keys or files. Google's servers see the IP address the request
-comes from, as with any web request, but Apps Script doesn't give it to the
-script (https://issuetracker.google.com/issues/36758614).
+keyboards, keys or files. Cloudflare sees the IP address the request comes
+from, as with any web request; the Worker doesn't read or store it, and it
+deletes events after 13 months.
+
+The Worker rejects anything but exactly these five fields in the expected
+formats (telemetry/src/event.js), so a change here needs one there, deployed
+first, and releases already out keep sending the old payload.
 
 Nothing is sent when:
 - the app runs from source rather than as the built app,
@@ -134,9 +138,8 @@ def get_system_info() -> dict:
 
 
 def _post(url: str, body: str) -> None:
-    # data= rather than json=: Google Apps Script doesn't handle
-    # Content-Type: application/json well.
-    requests.post(url, data=body, timeout=5)
+    requests.post(url, data=body, timeout=5,
+                  headers={'Content-Type': 'application/json'})
 
 
 def _send_telemetry(event_name: str) -> None:

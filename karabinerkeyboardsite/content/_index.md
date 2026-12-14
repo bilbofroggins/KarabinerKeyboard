@@ -48,4 +48,4 @@ description: "A QMK-like alternative to the normal Karabiner UI."
 
 ## Privacy
 
-Each launch and update sends one anonymous message: a random ID, your Mac's chip, the macOS version and the app version. Nothing about your keyboards. The first launch says so in a banner, where you can turn it off; you can also turn it off in Help, or set `DO_NOT_TRACK=1`.
+Each launch and update sends one anonymous message: a random ID, your Mac's chip, the macOS version and the app version. Nothing about your keyboards, and not your IP address; events are deleted after 13 months. The first launch says so in a banner, where you can turn it off; you can also turn it off in Help, or set `DO_NOT_TRACK=1`.

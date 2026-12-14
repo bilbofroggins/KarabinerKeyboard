@@ -251,6 +251,26 @@ Choices the user makes for the whole app go in `~/.config/karabiner_keyboard/set
 
 While it's on, `StatisticsNoticeView` (`src/views/notice_view.py`) shows a banner until it's closed (`telemetry_notice_seen: true`). `tests/conftest.py` replaces `analytics._post` with a test failure, so a test can't send anything; `tests/test_analytics.py` pretends to be the built app and records what would be sent. Keep the README's "Usage statistics" section in step with what is sent.
 
+### The Worker that receives them
+
+`config.telemetry_url` is a Cloudflare Worker, `https://karabinerkeyboard-telemetry.pjcfifa.workers.dev/`, built from `telemetry/` (JavaScript, no runtime dependencies; `wrangler` is a pinned dev dependency there). It stores each event in a D1 (SQLite) database, `karabinerkeyboard-telemetry`, and a daily cron trigger deletes events older than 13 months (`RETENTION` in `telemetry/src/index.js`).
+
+- `telemetry/src/event.js` accepts exactly the five fields `analytics.py` sends, each matching a pattern; anything else gets a 400 and isn't stored. The URL is public, so this is what keeps junk out. `tests/test_analytics.py` checks the app's payload against those patterns.
+- Releases keep posting to this URL and keep sending the payload they shipped with. To add or change a field: add a migration in `telemetry/migrations/`, make the Worker accept both the old and new payloads, deploy it, then change `analytics.py`. Don't rename the Worker or the account's workers.dev subdomain (`pjcfifa`): either changes the URL.
+- Workers Logs are off (`observability` in `telemetry/wrangler.jsonc`), so Cloudflare keeps no per-request log, and the Worker never reads the IP address or headers.
+
+Tasks, from the repo root:
+
+```bash
+task telemetry:test      # node --test: the Worker on node:sqlite with the real migration
+task telemetry:dev       # run it locally on a local database (see task --summary telemetry:dev)
+task telemetry:deploy    # test, apply migrations, deploy
+task telemetry:stats     # installs per week, versions, architecture, macOS, updates
+task telemetry:sql -- "SELECT * FROM events ORDER BY id DESC LIMIT 20"
+```
+
+The tasks that reach Cloudflare run through `keyshroud run --only CLOUDFLARE_API_TOKEN`. That token (keyshroud item "Cloudflare API token (KarabinerKeyboard telemetry)") has only Workers Scripts: Edit, D1: Edit and Account Settings: Read on the one account. To make a new one, use the template link in `telemetry/README.md`. You can also query the database from its D1 page in the Cloudflare dashboard.
+
 ## File I/O
 
 **YAML** (user configuration):

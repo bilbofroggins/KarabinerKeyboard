@@ -1,0 +1,67 @@
+version: '3'
+
+# Included by the root Taskfile.yml as telemetry:, run from this directory.
+# Commands that reach Cloudflare get the API token from keyshroud; see
+# DEVELOPMENT.md, "Usage Statistics".
+
+vars:
+  WRANGLER: npx --no-install wrangler
+  CLOUDFLARE: keyshroud run --only CLOUDFLARE_API_TOKEN --
+
+env:
+  # wrangler's own usage reporting
+  WRANGLER_SEND_METRICS: 'false'
+  WRANGLER_HIDE_BANNER: 'true'
+
+tasks:
+  install:
+    internal: true
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmds:
+      - npm ci --no-fund --no-audit
+
+  test:
+    desc: Test the usage statistics Worker
+    cmds:
+      - node --test
+
+  dev:
+    desc: Run the usage statistics Worker locally, on a local database
+    summary: |
+      Serves http://localhost:8787. To send it the app's events, run the
+      app from source with config.telemetry_url pointed there and
+      sys.frozen set (source runs never send). Trigger the daily cleanup
+      with: curl "http://localhost:8787/__scheduled?cron=17+4+*+*+*"
+      See what arrived: task telemetry:stats -- --local
+    deps: [install]
+    cmds:
+      - '{{.WRANGLER}} d1 migrations apply DB --local'
+      - '{{.WRANGLER}} dev --local --test-scheduled'
+
+  deploy:
+    desc: Test, then deploy the usage statistics Worker and database migrations
+    deps: [install]
+    cmds:
+      - task: test
+      - '{{.CLOUDFLARE}} {{.WRANGLER}} d1 migrations apply DB --remote'
+      - '{{.CLOUDFLARE}} {{.WRANGLER}} deploy'
+
+  stats:
+    desc: Summarize the usage statistics
+    deps: [install]
+    cmds:
+      # --local reads the local database, so it needs no token
+      - >-
+        {{if not (contains "--local" .CLI_ARGS)}}{{.CLOUDFLARE}}{{end}}
+        node scripts/stats.js {{.CLI_ARGS}}
+
+  sql:
+    desc: Run SQL on the usage statistics database
+    summary: |
+      Usage: task telemetry:sql -- "SELECT * FROM events LIMIT 20"
+      Each statement's result prints as a table.
+    deps: [install]
+    cmds:
+      # CLI_ARGS arrives shell-quoted
+      - '{{.CLOUDFLARE}} node scripts/stats.js --sql {{.CLI_ARGS}}'

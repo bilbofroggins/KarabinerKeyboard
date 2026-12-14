@@ -1,7 +1,9 @@
 """Usage statistics: when they are sent, and the settings that stop them."""
 import json
 import os
+import re
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -43,6 +45,26 @@ def test_built_app_sends_by_default(built_app):
         assert file.read() == event['anonymous_id']
     analytics._send_telemetry('update_started')
     assert built_app[1]['anonymous_id'] == event['anonymous_id']
+
+
+def worker_patterns() -> dict[str, re.Pattern]:
+    """The field patterns the Worker accepts, from telemetry/src/event.js."""
+    source = (Path(__file__).parent.parent / 'telemetry/src/event.js').read_text()
+    block = source[source.index('const PATTERNS = {'):source.index('};')]
+    # These regex literals use only syntax Python's re reads the same way
+    return {name: re.compile(pattern)
+            for name, pattern in re.findall(r'^\s+(\w+): /(.+)/,$', block, re.M)}
+
+
+@pytest.mark.parametrize('event', ['app_launch', 'update_started', 'update_completed'])
+def test_the_worker_accepts_what_is_sent(built_app, event):
+    patterns = worker_patterns()
+    assert len(patterns) == 5
+    analytics._send_telemetry(event)
+    [sent] = built_app
+    assert set(sent) == set(patterns)
+    for name, value in sent.items():
+        assert isinstance(value, str) and patterns[name].fullmatch(value), name
 
 
 @pytest.mark.parametrize('value', ['1', 'true', 'yes'])

@@ -1,0 +1,34 @@
+// Cloudflare Worker that receives the app's usage statistics.
+// Deploy with `task telemetry:deploy` from the repo root.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "karabinerkeyboard-telemetry",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+
+  // Not a secret. Saves wrangler looking it up on every command.
+  "account_id": "a2470204a6384cdb56a0ab12a3defc3f",
+
+  // Served at https://karabinerkeyboard-telemetry.pjcfifa.workers.dev, which
+  // src/config.py points the app at. pjcfifa is the account's workers.dev
+  // subdomain: renaming it would break every release that points here.
+  // No preview URLs per version.
+  "workers_dev": true,
+  "preview_urls": false,
+
+  // Workers Logs off (new Workers have it on), so Cloudflare keeps no
+  // per-request log for this Worker. Request counts still show in the dashboard.
+  "observability": { "enabled": false },
+
+  // Daily at 04:17 UTC: delete events older than RETENTION (src/index.js)
+  "triggers": { "crons": ["17 4 * * *"] },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "karabinerkeyboard-telemetry",
+      "database_id": "d4c30bd3-9b16-41fc-8b0d-912113f39ea2",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

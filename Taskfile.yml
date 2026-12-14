@@ -1,5 +1,11 @@
 version: '3'
 
+includes:
+  # The Cloudflare Worker that receives usage statistics (telemetry/)
+  telemetry:
+    taskfile: telemetry/Taskfile.yml
+    dir: telemetry
+
 vars:
   # The build tools need only the standard library. They run PyInstaller in
   # .venv-build-<arch>, which they keep in sync with uv.lock themselves.

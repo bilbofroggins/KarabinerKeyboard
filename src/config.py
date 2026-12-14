@@ -40,5 +40,7 @@ class config:
     scroll_speed = 4
     enabled_flag: bool | None = None
     
-    # Telemetry URL for anonymous analytics (set to None to disable)
-    telemetry_url = "https://script.google.com/macros/s/AKfycbwaMq_tnol-HsYO8jShhHbgP50dd5Q6t-xHvS5b0s-Loh74QCiHU7TcAJJ1AkXIC5VjfA/exec"
+    # Where anonymous usage statistics go (src/analytics.py); None sends nothing.
+    # The Cloudflare Worker in telemetry/. Releases keep posting here, so the
+    # Worker must keep accepting what they send.
+    telemetry_url = "https://karabinerkeyboard-telemetry.pjcfifa.workers.dev/"
