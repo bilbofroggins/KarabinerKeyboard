@@ -11,12 +11,7 @@ Most urgent first. Line numbers are as of commit 26ec74e.
   - The app regex `f".*{app}.*"` isn't escaped (`:117`).
   - Only the selected profile gets the rule, and a new rule is appended last, so earlier rules on the same keys win (`:69-76`, `:459`).
   - `json.dump` escapes non-ASCII characters; use `ensure_ascii=False`.
-
-- Tests, type checking and dev docs.
-  - `uv run python src/main.py` (`AGENTS.md:7`, `DEVELOPMENT.md:263-264`) fails to import `src`. `src/window.py:15` imports `config` instead of `src.config`, which creates two separate config objects. Use `src.*` everywhere and run with `python -m src.main`.
-  - pytest isn't in the dev extra, so `task test` runs Homebrew's pytest, which has no raylib. Make it `uv run --locked --extra dev pytest`. Add golden YAML→JSON tests, plus a test that merging leaves other rules and profiles byte-for-byte unchanged.
-  - `pyrightconfig.json` uses setting names pyright ignores and points at a Poetry venv that no longer exists. Use `{"venvPath": ".", "venv": ".venv", "pythonVersion": "3.11", "extraPaths": ["src"]}`.
-  - There's no CI.
+  - `tests/golden/*.json` record what the merge makes today. After these changes, run `task golden` and check the diff.
 
 - Release tooling.
   - `task release` never launches the app it ships. `task smoke` tests only the ad-hoc build, which has no hardened runtime. Smoke-test each signed app in `cmd_release` after notarizing.

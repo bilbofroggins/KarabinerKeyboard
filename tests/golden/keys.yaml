@@ -1,0 +1,42 @@
+# Default-layer keys: plain keys, modifiers, keys pressed together,
+# sequences, shell commands, app-only keys and key names from old versions.
+name: Keys
+layout: mac-ansi
+layers:
+  0:
+    caps_lock:
+      type: single
+      data: escape
+    right_command:
+      type: single
+      data: left_shift + left_command + z
+    left_alt:  # only modifiers: held, it keeps repeating
+      type: single
+      data: left_shift + left_control + left_alt + left_command
+    comma,period:  # pressed together
+      type: single
+      data: caps_lock
+    left_command,j:  # a modifier with one key
+      type: single
+      data: down_arrow
+    f1:
+      type: multi
+      data:
+        - h
+        - i
+        - left_shift + 1
+    f2:
+      type: shell
+      data: "cd ~/proj\nmake && say \"café → done\""
+    f3:  # keypad_divide is the name used up to 0.1.12, now keypad_slash
+      type: single
+      data: keypad_divide
+    keypad_multiply:
+      type: single
+      data: delete
+    w:
+      type: single
+      data: left_command + w
+      app:
+        - Safari
+        - Google Chrome

@@ -1,6 +1,7 @@
 import pyray as ray
 
-class MouseController():
+
+class MouseController:
     is_hand_mouse = False
     is_hand_type = False
 
@@ -16,9 +17,9 @@ class MouseController():
     def draw():
         if MouseController.is_hand_mouse:
             MouseController.set_hand_mouse(False)
-            ray.set_mouse_cursor(ray.MOUSE_CURSOR_POINTING_HAND)
+            ray.set_mouse_cursor(ray.MouseCursor.MOUSE_CURSOR_POINTING_HAND)
         elif MouseController.is_hand_type:
             MouseController.set_hand_type(False)
-            ray.set_mouse_cursor(ray.MOUSE_CURSOR_IBEAM)
+            ray.set_mouse_cursor(ray.MouseCursor.MOUSE_CURSOR_IBEAM)
         else:
-            ray.set_mouse_cursor(ray.MOUSE_CURSOR_DEFAULT)
+            ray.set_mouse_cursor(ray.MouseCursor.MOUSE_CURSOR_DEFAULT)

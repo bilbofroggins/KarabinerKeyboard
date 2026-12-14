@@ -1,8 +1,5 @@
 version: '3'
 
-env:
-  PYTHONPATH: .
-
 vars:
   # PyInstaller is in the optional `dev` extra; --extra dev installs it.
   BUNDLE: uv run --extra dev bundle-app
@@ -11,11 +8,36 @@ vars:
 
 tasks:
   run:
+    desc: Start the app from source
     cmds:
-      - uv run python3 src/main.py
+      - uv run --locked python -m src.main
+
+  # Checks. --locked: fail if uv.lock is out of date instead of updating it.
+
   test:
+    desc: Run the tests
     cmds:
-      - uv run --extra dev pytest
+      - uv run --locked --extra dev pytest {{.CLI_ARGS}}
+
+  typecheck:
+    desc: Type check with pyright
+    cmds:
+      - uv run --locked --extra dev pyright
+
+  check:
+    desc: Run the tests and the type check
+    cmds:
+      - task: test
+      - task: typecheck
+
+  golden:
+    desc: Rewrite the expected rules in tests/golden/ after a deliberate change
+    summary: |
+      Each tests/golden/<case>.yaml is a keyboard and <case>.json is the
+      Karabiner rule the merge makes from it. After changing what the merge
+      produces on purpose, run this and check git diff tests/golden.
+    cmds:
+      - uv run --locked --extra dev pytest tests/test_golden.py --update-golden
 
   # Test builds: version unchanged, ad-hoc signed, not notarized.
   # Output goes to dist/<arch>/KarabinerKeyboard.app.

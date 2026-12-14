@@ -53,6 +53,11 @@ from src.panels.base_panel import BaseView
 import src.panels.global_vars as g
 ```
 
+Never import a module by its bare name (`from config import config`). That
+works only when `src/` happens to be on the path, and it loads the module a
+second time with its own copy of its state; the built app used to contain
+both `config` and `src.config` this way.
+
 `pyray` is always imported as `ray`. The global vars module is always imported as `import src.panels.global_vars as g` (namespace import, not `from` import) so that mutations to module-level lists/dicts are shared.
 
 ## Singletons
@@ -312,12 +317,42 @@ class SomeSectionView(BaseView):
 
 `EditView` manages which section is active and calls these methods.
 
+## Tests and Type Checking
+
+```bash
+task test       # pytest (task test -- -k golden passes arguments on)
+task typecheck  # pyright, pinned in the dev extra
+task check      # both; there is no CI, so run this before committing
+```
+
+The tasks use `uv run --locked`, which fails if `uv.lock` is out of date
+instead of quietly updating it. `tests/conftest.py` points every config
+path at a temporary directory, so tests never touch the real
+`~/.config/karabiner_keyboard` or `karabiner.json`. Tests that need
+`karabiner_cli` are skipped when Karabiner-Elements isn't installed.
+
+### Golden tests
+
+`tests/golden/<case>.yaml` is a keyboard file and `<case>.json` is the
+Karabiner rule the merge makes from it (`tests/test_golden.py`). The rules
+are also checked with `karabiner_cli`. After changing what the merge
+produces on purpose, run `task golden` to rewrite the `.json` files, and
+read `git diff tests/golden` to check the change is the one you meant. To
+cover something new, add a `.yaml` and run `task golden`.
+
+`tests/test_merge.py` checks that a merge leaves everything in
+`karabiner.json` except our rule as it was, in the same order. The file
+is still rewritten in Python's JSON layout, not Karabiner's more compact
+one.
+
 ## Running the App
 
 ```bash
-uv sync
-uv run python src/main.py
+uv run python -m src.main   # or: task run
 ```
+
+Run it from the repo root. `python src/main.py` fails with "No module
+named 'src'".
 
 Or using the Taskfile:
 

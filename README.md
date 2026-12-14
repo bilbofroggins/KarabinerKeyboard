@@ -59,9 +59,17 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 ### Development - Running the app
 ```bash
-export PYTHONPATH=.
-uv sync
-uv run python src/main.py
+uv run python -m src.main   # or: task run
+```
+Run it from the repo root. `python src/main.py` doesn't work, because the
+code imports itself as `src.*`.
+
+### Tests and type checking
+```bash
+task test       # pytest; task test -- -k merge runs some of them
+task typecheck  # pyright
+task check      # both; run before committing
+task golden     # after changing what the merge writes on purpose
 ```
 
 ### Building the app

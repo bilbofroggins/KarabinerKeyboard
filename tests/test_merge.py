@@ -309,3 +309,96 @@ def test_one_shot_rules_pass_karabiner_lint():
         2: {},
     }})
     assert merge_kb_config.lint_rules([rule]) is None
+
+
+def _other_settings() -> dict:
+    """A karabiner.json with two profiles and rules of other people's."""
+    def rule(description, key, to):
+        return {'description': description, 'manipulators': [{
+            'type': 'basic', 'from': {'key_code': key}, 'to': [{'key_code': to}]}]}
+    return {
+        'global': {'show_in_menu_bar': False, 'check_for_updates_on_startup': True},
+        'profiles': [
+            {
+                'name': 'Work',
+                'complex_modifications': {'rules': [
+                    rule('KBKeyboard', 'q', 'w'),  # ours, but not in the selected profile
+                    rule('Caps → Esc', 'caps_lock', 'escape'),
+                ]},
+                'simple_modifications': [{'from': {'key_code': 'f1'}, 'to': [{'key_code': 'f2'}]}],
+            },
+            {
+                'name': 'Default profile',
+                'selected': True,
+                'complex_modifications': {
+                    'parameters': {'basic.to_if_alone_timeout_milliseconds': 250,
+                                   'mouse_motion_to_scroll.speed': 100},
+                    'rules': [
+                        rule('Before ours — café', 'a', 'b'),
+                        rule('KBKeyboard', 'c', 'd'),
+                        rule('After ours', 'e', 'f'),
+                    ],
+                },
+                'devices': [{'identifiers': {'is_keyboard': True, 'product_id': 834,
+                                             'vendor_id': 1452},
+                             'ignore': False, 'manipulate_caps_lock_led': True}],
+                'fn_function_keys': [{
+                    'from': {'key_code': 'f3'},
+                    'to': [{'apple_vendor_keyboard_key_code': 'mission_control'}]}],
+                'virtual_hid_keyboard': {'keyboard_type_v2': 'ansi', 'mouse_key_xy_scale': 1.5,
+                                         'country_code': 0},
+                'parameters': {'delay_milliseconds_before_open_device': 1000},
+                'unknown_future_setting': None,
+            },
+        ],
+    }
+
+
+def _merge_into(settings: dict, monkeypatch) -> tuple[dict, dict]:
+    """Merge a keyboard binding a to b into settings. Returns what's in
+    karabiner.json afterwards and the rule the keyboard makes."""
+    import json
+    from pathlib import Path
+
+    from src.logic import merge_kb_config
+    from src.logic.yaml_config import YAML_Config
+
+    monkeypatch.setattr(merge_kb_config, 'lint_rules', lambda rules: None)
+    path = Path(merge_kb_config.KARABINER_CONFIG_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=4))
+    YAML_Config().save(0, 'a', 'single', 'b')
+
+    assert merge_kb_config.merge_into_karabiner_config()
+    return (json.loads(path.read_text(encoding='utf-8')),
+            merge_kb_config.yaml_to_karabiner(YAML_Config().data))
+
+
+def _in_order(data: object) -> str:
+    """Compared as text, so a change of key order shows up as well."""
+    import json
+    return json.dumps(data, ensure_ascii=False, indent=1)
+
+
+def test_merge_replaces_only_our_rule(monkeypatch):
+    import copy
+
+    settings = _other_settings()
+    merged, ours = _merge_into(copy.deepcopy(settings), monkeypatch)
+
+    expected = settings
+    expected['profiles'][1]['complex_modifications']['rules'][1] = ours
+    assert _in_order(merged) == _in_order(expected)
+
+
+def test_merge_adds_our_rule_last_and_leaves_the_rest(monkeypatch):
+    import copy
+
+    settings = _other_settings()
+    rules = settings['profiles'][1]['complex_modifications']['rules']
+    del rules[1]
+    merged, ours = _merge_into(copy.deepcopy(settings), monkeypatch)
+
+    expected = settings
+    expected['profiles'][1]['complex_modifications']['rules'].append(ours)
+    assert _in_order(merged) == _in_order(expected)

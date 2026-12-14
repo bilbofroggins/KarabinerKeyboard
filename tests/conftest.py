@@ -6,6 +6,11 @@ from src.logic.notices import notices
 from src.logic.yaml_config import YAML_Config
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption('--update-golden', action='store_true',
+                     help='rewrite tests/golden/*.json from what the merge makes now')
+
+
 @pytest.fixture(autouse=True)
 def isolate_real_config(tmp_path_factory, monkeypatch):
     """Keep every test away from the real ~/.config files.

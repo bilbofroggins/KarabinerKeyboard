@@ -1,0 +1,302 @@
+{
+    "description": "KBKeyboard",
+    "manipulators": [
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "caps_lock",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "escape",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "right_command",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "z",
+                    "repeat": false,
+                    "modifiers": [
+                        "left_shift",
+                        "left_command"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "left_alt",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "left_command",
+                    "repeat": true,
+                    "modifiers": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "simultaneous": [
+                    {
+                        "key_code": "comma"
+                    },
+                    {
+                        "key_code": "period"
+                    }
+                ],
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "caps_lock",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "j",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ],
+                    "mandatory": [
+                        "left_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "down_arrow",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f1",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "h",
+                    "repeat": false,
+                    "modifiers": []
+                },
+                {
+                    "key_code": "i",
+                    "repeat": false,
+                    "modifiers": []
+                },
+                {
+                    "key_code": "1",
+                    "repeat": false,
+                    "modifiers": [
+                        "left_shift"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f2",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "shell_command": "cd ~/proj\nmake && say \"café → done\""
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f3",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "keypad_slash",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "keypad_asterisk",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "delete_forward",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "w",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "frontmost_application_if",
+                    "bundle_identifiers": [
+                        ".*Safari.*",
+                        ".*Google Chrome.*"
+                    ]
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "w",
+                    "repeat": false,
+                    "modifiers": [
+                        "left_command"
+                    ]
+                }
+            ]
+        }
+    ]
+}

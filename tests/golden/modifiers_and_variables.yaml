@@ -1,0 +1,27 @@
+# One-shot modifier keys, a key that toggles a variable and a key that only
+# works while the variable is set.
+name: Modifiers and variables
+layout: mac-ansi
+layers:
+  0:
+    right_shift:  # held: shift; tapped: shift for the next key
+      type: osm
+      data: left_shift
+    right_alt:  # several modifiers
+      type: osm
+      data: left_control + left_alt + left_command
+    right_control:  # no modifiers: no manipulator
+      type: osm
+      data: ''
+    f5:  # turns work_mode on and off
+      type: conditional
+      data: work_mode
+    f6:  # only while work_mode is on
+      type: shell
+      data: open -a Slack
+      if: work_mode
+  1:
+    f6:
+      type: single
+      data: left_command + spacebar
+      if: work_mode

@@ -1,4 +1,6 @@
 {
-  "python.analysis.extraPaths": ["./src"],
-  "python.pythonPath": "/Users/pcunniff/Library/Caches/pypoetry/virtualenvs/karabinerkeyboard-4cGOJ9-L-py3.11/bin/python"
+  "include": ["src", "tests", "karabinerkeyboard"],
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.11"
 }

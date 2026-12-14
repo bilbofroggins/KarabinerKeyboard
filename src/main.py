@@ -28,7 +28,7 @@ def main():
         set_enabled_flag()
         
         logger.info("Initializing raylib/window...")
-        from window import MyApp
+        from src.window import MyApp
         app = MyApp()
         
         # Track app launch (non-blocking, runs in background)

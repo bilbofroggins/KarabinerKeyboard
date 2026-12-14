@@ -1,0 +1,38 @@
+# Layer keys of each kind, and keys on the layers they switch to.
+name: Layers
+layout: mac-ansi
+layers:
+  0:
+    tab:  # held: layer 1
+      type: layer|MO
+      data: 1
+    caps_lock:  # held: layer 2; tapped: caps_lock
+      type: layer|LT
+      data: 2
+    quote:  # held: layer 1; tapped: shift + hyphen
+      type: layer|LT
+      data: 1|left_shift + hyphen
+    grave_accent_and_tilde:  # held: layer 2; tapped: one-shot shift
+      type: layer|LT
+      data: 2|left_shift + left_command
+    right_command:  # tapped: layer 3 until switched back
+      type: layer|TO
+      data: 3
+  1:
+    h:
+      type: single
+      data: left_arrow
+    j,k:
+      type: single
+      data: escape
+  2:
+    j:
+      type: single
+      data: down_arrow
+  3:
+    escape:  # back to the default layer
+      type: layer|TO
+      data: 0
+    a:
+      type: single
+      data: left_command + a

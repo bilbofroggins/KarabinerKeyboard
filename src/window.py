@@ -2,7 +2,7 @@
 import pyray as ray
 
 import src.panels.global_vars as g
-from config import config
+from src.config import config
 from src.devices.keyboard_controller import KeyboardController
 from src.devices.mouse_controller import MouseController
 from src.logic.bundle_ids import BundleIds

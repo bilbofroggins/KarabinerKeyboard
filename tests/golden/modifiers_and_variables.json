@@ -1,0 +1,249 @@
+{
+    "description": "KBKeyboard",
+    "manipulators": [
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "right_shift",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "left_shift"
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "sticky_modifier": {
+                        "left_shift": "on"
+                    }
+                }
+            ],
+            "parameters": {
+                "basic.to_if_alone_timeout_milliseconds": 86400000
+            }
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "right_alt",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "left_control",
+                    "modifiers": [
+                        "left_alt",
+                        "left_command"
+                    ]
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "sticky_modifier": {
+                        "left_control": "on"
+                    }
+                },
+                {
+                    "sticky_modifier": {
+                        "left_option": "on"
+                    }
+                },
+                {
+                    "sticky_modifier": {
+                        "left_command": "on"
+                    }
+                }
+            ],
+            "parameters": {
+                "basic.to_if_alone_timeout_milliseconds": 86400000
+            }
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f5",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "work_mode",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "work_mode",
+                        "value": 1
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f5",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "work_mode",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "work_mode",
+                        "value": 0
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f6",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "work_mode",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "shell_command": "open -a Slack"
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f6",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 1
+                },
+                {
+                    "type": "variable_if",
+                    "name": "work_mode",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "spacebar",
+                    "repeat": false,
+                    "modifiers": [
+                        "left_command"
+                    ]
+                }
+            ]
+        }
+    ]
+}

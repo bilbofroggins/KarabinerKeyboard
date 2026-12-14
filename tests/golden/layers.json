@@ -1,0 +1,515 @@
+{
+    "description": "KBKeyboard",
+    "manipulators": [
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "tab",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 1
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 0
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "caps_lock",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 1
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 0
+                    }
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "key_code": "caps_lock"
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "quote",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 1
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 0
+                    }
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "key_code": "hyphen",
+                    "modifiers": [
+                        "left_shift"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "grave_accent_and_tilde",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 1
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 0
+                    }
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "sticky_modifier": {
+                        "left_shift": "on"
+                    }
+                },
+                {
+                    "sticky_modifier": {
+                        "left_command": "on"
+                    }
+                }
+            ],
+            "parameters": {
+                "basic.to_if_alone_timeout_milliseconds": 86400000
+            }
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "right_command",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "right_command"
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 0
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 0
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer3",
+                        "value": 1
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "h",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 1
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "left_arrow",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "simultaneous": [
+                    {
+                        "key_code": "j"
+                    },
+                    {
+                        "key_code": "k"
+                    }
+                ],
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 1
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "escape",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "j",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 1
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "down_arrow",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "escape",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "escape"
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 0
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 0
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer3",
+                        "value": 0
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer0",
+                        "value": 1
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "a",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer3",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "a",
+                    "repeat": false,
+                    "modifiers": [
+                        "left_command"
+                    ]
+                }
+            ]
+        }
+    ]
+}
