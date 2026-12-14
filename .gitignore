@@ -8,5 +8,5 @@ dist
 CLAUDE.md
 AGENTS.md
 *.egg-info
-KarabinerKeyboard*.zip
+*.zip
 .task/

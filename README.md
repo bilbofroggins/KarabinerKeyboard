@@ -21,7 +21,7 @@ From the Keyboard panel, press the keys you want to change, or click on the key.
 **Layer**: Create keyboard layers with different activation modes:
 * Layer|MO = Momentary (layer activates while holding the key, resets when released)
 * Layer|LT = Layer with Tap (momentary layer, but taps the key if no layer keys were pressed). If the tap is only modifiers (e.g. just ⇧), tapping the key is a one-shot: the modifiers apply to the next key you press
-* Layer|TO = Toggle (one tap toggles the layer on; use another key to toggle back)
+* Layer|TO = Toggle (one tap toggles the layer on; use another key to toggle back). Right now each tap also types the key itself
 
 Pick "New Layer" to send the key to a layer that doesn't exist yet; it is created when you confirm. Deleting a layer (the x on its tab) also deletes the keys that switch to it.
 
@@ -42,7 +42,7 @@ Then click "Merge to config" in the top right to merge it to the Karabiner-Eleme
 ### Usage statistics
 Each time the app starts or installs an update, it sends one anonymous message to the developer: a random ID made the first time (kept in `~/.config/karabiner_keyboard/.analytics_id`), what happened (launch, update started, update finished), your Mac's chip (arm64 or x86_64), the macOS version and the app version. Nothing about your keyboards, keys or files. It goes to a small Cloudflare Worker ([telemetry/](telemetry/src/index.js)) that stores those five things and the time they arrived, and deletes them after 13 months. Cloudflare's servers see your IP address, as with any web request, but the Worker doesn't read or record it.
 
-The first launch shows a banner about this. Click "Turn off" there or in Help to stop it; that also deletes the random ID, and the choice is saved in `~/.config/karabiner_keyboard/settings.yaml`. Nothing is sent either when the `DO_NOT_TRACK` environment variable is set to anything but `0`. For an app opened from Finder, run `launchctl setenv DO_NOT_TRACK 1`, then quit and reopen the app (this lasts until you log out).
+The first launch shows a banner about this. Click "Turn off" there or in Help to stop it; that also deletes the random ID, and the choice is saved in `~/.config/karabiner_keyboard/settings.yaml`. Nothing is sent either when the `DO_NOT_TRACK` environment variable is set to anything but an empty value or `0`. For an app opened from Finder, run `launchctl setenv DO_NOT_TRACK 1`, then quit and reopen the app (this lasts until you log out).
 
 ### Limitations
 The built-in layouts are US English (ANSI) Mac keyboards; other layouts need a layout file (see [LAYOUTS.md](LAYOUTS.md))
@@ -52,7 +52,7 @@ Some assumptions are made
 * You will not jump back up layers when using MO type. For example, having a "MO to layer 1" key set on layer 4
 
 ## Prerequisites
-Before using Better Keyboard UI, ensure that [Karabiner-Elements](https://github.com/pqrs-org/Karabiner-Elements) is installed on your machine.
+Before using KarabinerKeyboard, ensure that [Karabiner-Elements](https://github.com/pqrs-org/Karabiner-Elements) is installed on your machine.
 
 ## Contributing
 

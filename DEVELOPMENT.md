@@ -10,15 +10,17 @@ src/
 ├── config.py                # Central config class (colors, sizes, paths)
 ├── window.py                # MyApp: raylib window init and game loop
 ├── analytics.py             # Usage statistics (see "Usage Statistics")
+├── app_identity.py          # App, bundle and team IDs, repo, release zip names
 ├── components/              # Reusable drawing primitives (DrawingHelper, TextInput)
 ├── devices/                 # Input controllers (keyboard, mouse)
 ├── logic/                   # Core business logic (YAML config, Karabiner merge, events)
 ├── panels/                  # Top-level UI shells (ListPanel, ContentPanel, BaseView)
 ├── views/                   # Feature views (KeyboardView, EditView, HelpView, etc.)
-│   └── section_types/       # Per-mapping-type editors (keybind, layer, shell, conditional)
+│   └── section_types/       # Per-mapping-type editors (keybind, layer, one-shot, shell, conditional)
 └── versions/                # Version string, update checking, update UI
-karabinerkeyboard/           # Packaging (PyInstaller builder, notarization)
-resources/                   # Fonts, images
+karabinerkeyboard/           # Packaging (PyInstaller builder, notarization, publish)
+resources/                   # Fonts, images, built-in keyboard layouts (layouts/)
+telemetry/                   # Cloudflare Worker that receives usage statistics
 ```
 
 **Guiding principle:** Logic lives in `src/logic/`, presentation lives in `src/views/` and `src/panels/`, reusable drawing primitives live in `src/components/`, and input handling lives in `src/devices/`.
@@ -29,7 +31,7 @@ resources/                   # Fonts, images
 |-----------------|-------------------|---------------------------------------------------|
 | Classes         | `PascalCase`      | `KeyboardView`, `EditView`, `GlobalState`         |
 | Functions       | `snake_case`      | `draw_keyboard`, `load_yaml`, `handle_clicks`     |
-| Variables       | `snake_case`      | `current_key`, `key_positions`, `panel_registry`  |
+| Variables       | `snake_case`      | `current_key`, `shown_keyboard_id`, `panel_registry`  |
 | Module files    | `snake_case.py`   | `keyboard_view.py`, `global_state.py`             |
 | Constants       | `UPPER_SNAKE`     | `KARABINER_CONFIG_PATH`, `RULE_DESCRIPTION`       |
 | Config class    | lowercase `config`| Accessed as `config.window_width`                 |
@@ -76,13 +78,15 @@ class GlobalState:
         return cls._instance
 ```
 
-Singletons are instantiated with a bare call: `GlobalState()`, `YAML_Config()`, `EventBus()`. This returns the existing instance after the first call. No separate `get_instance()` accessor is used.
+Singletons are instantiated with a bare call: `GlobalState()`, `YAML_Config()`, `EventBus()`. This returns the existing instance after the first call. They have no `get_instance()` accessor.
+
+Other shared objects are plain module-level instances (`settings` in `src/logic/settings.py`, `notices` in `src/logic/notices.py`) or come from `keyboard_manager()` (`src/logic/keyboards.py`), which creates the `KeyboardManager` on first use.
 
 Current singletons: `GlobalState`, `YAML_Config`, `EventBus`, `BundleIds`.
 
 ## UI Lifecycle (BaseView)
 
-All panels and views inherit from `BaseView`. The constructor auto-registers the instance in the global `panel_registry`:
+Panels and most views inherit from `BaseView`. The constructor auto-registers the instance in the global `panel_registry`, so every registered view is updated and drawn each frame. Small pieces that their parent draws itself (`KeyView`, `LayoutPicker`, `NoticeView`, `StatisticsNoticeView`, `UpdateView`) don't inherit from it and aren't registered:
 
 ```python
 class BaseView:
@@ -222,8 +226,10 @@ it after every change.
   (`keys_going_to()`). Such a key would turn on a layer variable that nothing
   turns off, and every key on the layers below only works while it is off. The
   layer tab asks "Delete Layer N? Yes No" first.
-- Every change clears the lookup caches (`types`, `overrides`,
-  `simultaneous_overrides`), which the keyboard reads each frame.
+- `save()` and `delete_layer()` clear the lookup caches (`types`,
+  `overrides`, `simultaneous_overrides`; see Caching), which the keyboard
+  reads each frame. `set_if_variable()` drops only that key's `overrides`
+  entry.
 
 ## Configuration
 
@@ -257,7 +263,7 @@ While it's on, `StatisticsNoticeView` (`src/views/notice_view.py`) shows a banne
 
 - `telemetry/src/event.js` accepts exactly the five fields `analytics.py` sends, each matching a pattern; anything else gets a 400 and isn't stored. The URL is public, so this is what keeps junk out. `tests/test_analytics.py` checks the app's payload against those patterns.
 - Releases keep posting to this URL and keep sending the payload they shipped with. To add or change a field: add a migration in `telemetry/migrations/`, make the Worker accept both the old and new payloads, deploy it, then change `analytics.py`. Don't rename the Worker or the account's workers.dev subdomain (`pjcfifa`): either changes the URL.
-- Workers Logs are off (`observability` in `telemetry/wrangler.jsonc`), so Cloudflare keeps no per-request log, and the Worker never reads the IP address or headers.
+- Workers Logs are off (`observability` in `telemetry/wrangler.jsonc`), so Cloudflare keeps no per-request log, and the Worker never reads the IP address or any header except `Content-Length` (to reject large posts early).
 
 Tasks, from the repo root:
 
@@ -273,24 +279,22 @@ The tasks that reach Cloudflare run through `keyshroud run --only CLOUDFLARE_API
 
 ## File I/O
 
-**YAML** (user configuration):
+**YAML** (keyboards, `state.yaml`, `settings.yaml`, layouts): read with `yaml.safe_load`, opening the file with `encoding='utf-8'`. Write with `write_yaml(path, data)` from `src/logic/safe_write.py`, which dumps with `yaml.safe_dump(..., sort_keys=False, allow_unicode=True)` and writes atomically:
 
 ```python
-with open(config.yaml_location, 'r') as file:
+with open(path, encoding='utf-8') as file:
     data = yaml.safe_load(file)
 
-os.makedirs(os.path.dirname(config.yaml_location), exist_ok=True)
-with open(config.yaml_location, 'w') as file:
-    yaml.safe_dump(data, file)
+write_yaml(path, data)  # creates the folder if needed
 ```
 
-Always `os.makedirs(..., exist_ok=True)` before writing. Always use `yaml.safe_load`/`yaml.safe_dump`.
+**JSON** (Karabiner config): read with `json.load`; write with `write_text(path, json.dumps(data, indent=4))`. `karabiner.json` is written with `new_file_mode=0o600`.
 
-**JSON** (Karabiner config): `json.load`/`json.dump` with `indent` for readability.
+See "Writing files" under Error Handling for what `write_text` guarantees.
 
 ## Caching
 
-`YAML_Config` caches derived lookups in instance dicts (`overrides`, `types`, `simultaneous_overrides`). Cache entries are keyed by `"layer:key"` strings. Caches are invalidated by deleting the relevant key from the cache dict on save:
+`YAML_Config` caches derived lookups in instance dicts. `overrides` and `types` are keyed by `"layer:key"` strings; `simultaneous_overrides` is keyed by layer. `_clear_caches()` empties all three; `load()`, `save()` and `delete_layer()` call it. `set_if_variable()` only deletes that key's `overrides` entry:
 
 ```python
 if cache_key in self.overrides:
@@ -326,7 +330,7 @@ Import as `import src.panels.global_vars as g` and access as `g.panel_registry`,
 
 ## Section Views Pattern
 
-Per-mapping-type editors (keybind, layer, shell, conditional) follow a consistent interface:
+Per-mapping-type editors (keybind, layer, one-shot, shell, conditional) follow a consistent interface:
 
 ```python
 class SomeSectionView(BaseView):
@@ -354,7 +358,7 @@ class SomeSectionView(BaseView):
 
 ```bash
 task test       # pytest (task test -- -k golden passes arguments on)
-task typecheck  # pyright, pinned in the dev extra
+task typecheck  # pyright, the version in uv.lock
 task check      # both; there is no CI, so run this before committing
 ```
 
