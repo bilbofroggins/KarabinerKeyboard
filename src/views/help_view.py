@@ -40,7 +40,7 @@ class HelpView(BaseView):
         color = config.default_text_color
         reason = analytics.off_reason()
         if reason is None:
-            status = "On"
+            status = "On (preview: events go to app.log)" if analytics.preview() else "On"
         elif reason == "turned off":
             status = "Off"
         else:

@@ -65,6 +65,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ### Development - Running the app
 ```bash
 uv run python -m src.main   # or: task run
+task run:stats              # the same, with usage statistics as in the built app
 ```
 Run it from the repo root. `python src/main.py` doesn't work, because the
 code imports itself as `src.*`.

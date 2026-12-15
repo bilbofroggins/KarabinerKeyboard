@@ -19,6 +19,11 @@ Nothing is sent when:
   (`telemetry: false` in settings.yaml), or settings.yaml can't be read.
 Turning it off deletes the random ID, so turning it on again starts a new one.
 
+To try the banner and the Help switch from source, run `task run:stats`. It
+sets KARABINER_KEYBOARD_STATS_PREVIEW=1: everything behaves as in the built
+app, with the real settings.yaml, except that each event is written to
+app.log instead of being sent.
+
 Sending happens on a background thread and never shows an error.
 """
 import hashlib
@@ -48,13 +53,21 @@ def what_is_sent(on: bool) -> str:
     return f"E{WHAT_IS_SENT[1:]}" if on else f"When on, {WHAT_IS_SENT}"
 
 
+PREVIEW_ENV = 'KARABINER_KEYBOARD_STATS_PREVIEW'
+
+
+def preview() -> bool:
+    """Running from source with `task run:stats` (see the top of this file)."""
+    return os.environ.get(PREVIEW_ENV, '') not in ('', '0')
+
+
 def id_path() -> str:
     return os.path.join(config.app_config_dir, '.analytics_id')
 
 
 def off_reason() -> str | None:
     """Why nothing is sent, or None when statistics are on."""
-    if not getattr(sys, 'frozen', False):
+    if not getattr(sys, 'frozen', False) and not preview():
         return "running from source"
     if os.environ.get('DO_NOT_TRACK', '') not in ('', '0'):
         return "DO_NOT_TRACK is set"
@@ -145,14 +158,18 @@ def _post(url: str, body: str) -> None:
 def _send_telemetry(event_name: str) -> None:
     """Send one event (runs on a background thread)."""
     try:
-        if not config.telemetry_url or not enabled():
+        if not enabled():
             return
         data = {
             "anonymous_id": get_anonymous_id(),
             "event": event_name,
             **get_system_info(),
         }
-        _post(config.telemetry_url, json.dumps(data))
+        if preview():
+            logger.info("Statistics preview, not sent: %s", json.dumps(data))
+            return
+        if config.telemetry_url:
+            _post(config.telemetry_url, json.dumps(data))
     except Exception:
         logger.debug("Couldn't send %s", event_name, exc_info=True)
 

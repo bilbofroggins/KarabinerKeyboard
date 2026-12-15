@@ -250,7 +250,7 @@ Choices the user makes for the whole app go in `~/.config/karabiner_keyboard/set
 
 `src/analytics.py` sends `app_launch` (`main.py`), `update_started` and `update_completed` (`src/versions/updater.py`) to `config.telemetry_url` on a background thread. Its docstring lists exactly what is sent. `off_reason()` decides; nothing is sent when it returns a reason:
 
-- `"running from source"`: `sys.frozen` isn't set, so `task run` and the tests never send.
+- `"running from source"`: `sys.frozen` isn't set, so `task run` and the tests never send. `task run:stats` sets `KARABINER_KEYBOARD_STATS_PREVIEW=1`, which skips this check and makes `_send_telemetry` write each event to `app.log` instead of posting it. Use it to try the banner and the Help switch; it reads and writes the real `settings.yaml`, so once the banner is closed, delete `telemetry_notice_seen` (or the file) to see it again.
 - `"DO_NOT_TRACK is set"`: any value but empty or `0`.
 - `"turned off"`: `telemetry: false` in `settings.yaml`, from the banner or Help. Turning it off also deletes `.analytics_id`.
 - `"settings.yaml can't be read"`: fail closed rather than override a choice we can't read.

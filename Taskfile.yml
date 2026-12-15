@@ -17,6 +17,15 @@ tasks:
     cmds:
       - uv run --locked python -m src.main
 
+  # Usage statistics behave as in the built app (banner, Help switch, real
+  # settings.yaml), but each event goes to app.log instead of being sent.
+  run:stats:
+    desc: Start from source with usage statistics as in the built app
+    env:
+      KARABINER_KEYBOARD_STATS_PREVIEW: "1"
+    cmds:
+      - uv run --locked python -m src.main
+
   # Checks. --locked: fail if uv.lock is out of date instead of updating it.
 
   test:

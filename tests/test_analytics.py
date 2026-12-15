@@ -169,3 +169,24 @@ def test_a_failed_save_is_shown_and_changes_nothing(built_app, monkeypatch):
     assert shown is not None and shown.title == "Couldn't save your settings"
     assert analytics.enabled()
     assert os.path.exists(analytics.id_path())
+
+
+def test_preview_from_source_logs_instead_of_sending(monkeypatch, caplog):
+    """`task run:stats`: the banner and Help switch work as in the built app,
+    and conftest fails the test if anything is posted."""
+    monkeypatch.delattr(sys, 'frozen', raising=False)
+    monkeypatch.setenv(analytics.PREVIEW_ENV, '1')
+    assert analytics.off_reason() is None
+    assert analytics.notice_due()
+    with caplog.at_level('INFO', logger=analytics.__name__):
+        analytics._send_telemetry('app_launch')
+    assert '"event": "app_launch"' in caplog.text
+    analytics.turn_off()
+    assert analytics.off_reason() == "turned off"
+
+
+@pytest.mark.parametrize('value', ['', '0'])
+def test_preview_needs_a_value(monkeypatch, value):
+    monkeypatch.delattr(sys, 'frozen', raising=False)
+    monkeypatch.setenv(analytics.PREVIEW_ENV, value)
+    assert analytics.off_reason() == "running from source"

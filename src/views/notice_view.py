@@ -29,7 +29,8 @@ class StatisticsNoticeView:
         if not analytics.notice_due():
             return bottom
         banner = Banner("Anonymous usage statistics",
-                        f"{analytics.what_is_sent(True)} Turn it off below or in Help.",
+                        "This app collects anonymous data about basic usage. "
+                        "To turn it off, click Turn off below or go to Help.",
                         links=[("Turn off", analytics.turn_off)],
                         on_close=analytics.notice_seen)
         return draw_banner(banner, left_limit, bottom, right)

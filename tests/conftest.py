@@ -30,6 +30,7 @@ def isolate_real_config(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(settings, '_data', None)  # read settings.yaml afresh
     monkeypatch.setattr(settings, '_unreadable', False)
     monkeypatch.delenv('DO_NOT_TRACK', raising=False)
+    monkeypatch.delenv(analytics.PREVIEW_ENV, raising=False)  # task run:stats
 
     def no_sending(url: str, body: str) -> None:  # BaseException: not swallowed
         pytest.fail(f"a test tried to send usage statistics: {body}")
