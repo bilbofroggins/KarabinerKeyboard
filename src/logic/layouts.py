@@ -196,6 +196,8 @@ def load_layout_file(path: str, source: str) -> Layout:
             data = yaml.safe_load(file)
     except yaml.YAMLError as e:
         raise LayoutError(f"invalid YAML: {e}") from e
+    except UnicodeDecodeError as e:
+        raise LayoutError("it isn't UTF-8 text") from e
     return parse_layout(data, layout_id, source, path)
 
 

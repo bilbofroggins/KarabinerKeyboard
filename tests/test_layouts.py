@@ -101,11 +101,14 @@ def test_user_layout_overrides_builtin_and_bad_files_are_reported(tmp_path):
     (user / 'one.yaml').write_text(yaml.safe_dump({'name': 'Mine', 'rows': [['b']]}))
     (user / 'broken.yaml').write_text('name: [unclosed')
     (user / 'empty.yml').write_text('')
+    (user / 'latin1.yaml').write_bytes('name: Clavier français\n'.encode('latin-1'))
 
     catalog = load_catalog(str(user), str(builtin))
     assert catalog.layouts['one'].name == 'Mine'
     assert catalog.layouts['one'].source == 'user'
-    assert sorted(os.path.basename(p) for p, _ in catalog.errors) == ['broken.yaml', 'empty.yml']
+    errors = {os.path.basename(p): message for p, message in catalog.errors}
+    assert sorted(errors) == ['broken.yaml', 'empty.yml', 'latin1.yaml']
+    assert errors['latin1.yaml'] == "it isn't UTF-8 text"
 
 
 def test_missing_user_dir_is_fine(tmp_path):
