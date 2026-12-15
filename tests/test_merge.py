@@ -404,3 +404,102 @@ def test_merge_adds_our_rule_last_and_leaves_the_rest(monkeypatch):
     expected = settings
     expected['profiles'][1]['complex_modifications']['rules'].append(ours)
     assert _in_order(merged) == _in_order(expected)
+
+
+def _setting(key: str, setting: dict) -> list[dict]:
+    return _manipulators({0: {key: setting}})
+
+
+def test_modifier_only_chord_works_in_either_order():
+    both = _setting('right_shift,left_shift', {'type': 'single', 'data': 'caps_lock'})
+    froms = [(m['from']['key_code'], m['from']['modifiers']['mandatory']) for m in both]
+    assert froms == [('right_shift', ['left_shift']), ('left_shift', ['right_shift'])]
+    # Caps Lock on is a modifier to Karabiner; the toggle must still match.
+    assert all('caps_lock' in m['from']['modifiers']['optional'] for m in both)
+    assert both[0]['to'] is not both[1]['to']
+
+
+def test_chord_with_a_regular_key_is_unchanged():
+    [chord] = _setting('j,k', {'type': 'single', 'data': 'escape'})
+    assert chord['from']['simultaneous'] == [{'key_code': 'j'}, {'key_code': 'k'}]
+    [shortcut] = _setting('left_command,j', {'type': 'single', 'data': 'c'})
+    assert (shortcut['from']['key_code'], shortcut['from']['modifiers']['mandatory']) == (
+        'j', ['left_command'])
+
+
+def test_sent_caps_lock_is_held_long_enough_for_macos():
+    [single] = _setting('a', {'type': 'single', 'data': 'caps_lock'})
+    assert single['to'] == [
+        {'key_code': 'caps_lock', 'repeat': False, 'modifiers': [], 'hold_down_milliseconds': 200},
+        {'key_code': 'vk_none'},
+    ]
+    [tap] = _setting('tab', {'type': 'layer|LT', 'data': '1|caps_lock'})
+    assert tap['to_if_alone'] == [{'key_code': 'caps_lock', 'hold_down_milliseconds': 200}]
+    [other] = _setting('a', {'type': 'single', 'data': 'escape'})
+    assert other['to'] == [{'key_code': 'escape', 'repeat': False, 'modifiers': []}]
+
+
+def test_lint_accepts_double_shift_caps_lock():
+    import os
+
+    import pytest
+
+    from src.logic import merge_kb_config
+    if not os.path.isfile(merge_kb_config.KARABINER_CLI):
+        pytest.skip("Karabiner-Elements is not installed")
+    manipulators = _setting('right_shift,left_shift', {'type': 'single', 'data': 'caps_lock'})
+    rule = {'description': 'KBKeyboard', 'manipulators': manipulators}
+    assert merge_kb_config.lint_rules([rule]) is None
+
+
+def _froms(manipulators: list[dict]) -> list[str]:
+    def name(m: dict) -> str:
+        source = m['from']
+        keys = [k['key_code'] for k in source.get('simultaneous', [])] or [source['key_code']]
+        return ','.join(source['modifiers'].get('mandatory', []) + keys)
+    return [name(m) for m in manipulators]
+
+
+def test_more_specific_settings_come_first():
+    # Karabiner uses the first manipulator that matches. Plain j also matches
+    # with Command held and starts before the j,k chord can.
+    single = {'type': 'single', 'data': 'b'}
+    layer = {'j': single, 's,d': single, 'left_command,j': single,
+             'a,s,d,f': single, 'j,k': single, 'left_command,left_shift,j': single}
+    assert _froms(_manipulators({0: layer})) == [
+        'a,s,d,f', 'j,k', 's,d', 'left_command,left_shift,j', 'left_command,j', 'j']
+
+
+def test_rule_does_not_depend_on_the_order_settings_were_made():
+    first = {'j': {'type': 'single', 'data': 'b'},
+             'left_command,j': {'type': 'single', 'data': 'c'}}
+    # Deleting j and making it again puts it last in the file.
+    remade = {'left_command,j': first['left_command,j'], 'j': first['j']}
+    assert _manipulators({0: first}) == _manipulators({0: remade})
+    assert _froms(_manipulators({0: remade})) == ['left_command,j', 'j']
+
+
+def test_layers_go_in_number_order():
+    single = {'type': 'single', 'data': 'b'}
+    rule = _manipulators({2: {'a': single}, 0: {'b': single}, 1: {'c': single}})
+    assert _froms(rule) == ['b', 'c', 'a']
+
+
+def test_fingerprint_follows_the_generated_rule(monkeypatch):
+    from src.logic import keyboards, merge_kb_config
+    data = {'layers': {0: {'a': {'type': 'single', 'data': 'caps_lock'},
+                           'j,k': {'type': 'single', 'data': 'escape'}}}}
+    reordered = {'layers': {0: dict(reversed(list(data['layers'][0].items())))}}
+    before = keyboards.layers_fingerprint(data)
+    assert keyboards.layers_fingerprint(reordered) == before
+    # An app update that builds a different rule from the same settings.
+    monkeypatch.setattr(keyboards, '_fingerprints', {})
+    monkeypatch.setattr(merge_kb_config, 'CAPS_LOCK_HOLD_MILLISECONDS', 300)
+    assert keyboards.layers_fingerprint(data) != before
+
+
+def test_fingerprint_of_a_setting_that_cant_be_merged():
+    from src.logic import keyboards
+    broken = {'layers': {0: {'a': {'type': 'nonsense', 'data': 'b'}}}}
+    other = {'layers': {0: {'a': {'type': 'nonsense', 'data': 'c'}}}}
+    assert keyboards.layers_fingerprint(broken) != keyboards.layers_fingerprint(other)

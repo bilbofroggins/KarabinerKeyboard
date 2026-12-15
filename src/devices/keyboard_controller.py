@@ -1,6 +1,7 @@
 import pyray as ray
 
 from src.devices.key_recorder import KeyRecorder
+from src.logic.edit_history import Action
 from src.logic.key_mappings import modification_keys, rl_to_kb_key_map
 
 CAPS_LOCK = ray.KeyboardKey.KEY_CAPS_LOCK
@@ -55,6 +56,22 @@ class KeyboardController:
     def record(cls, recorder: KeyRecorder) -> list[list[str]]:
         """The binding steps typed this frame (see KeyRecorder)."""
         return recorder.poll(cls.presses, cls.pressed_keys)
+
+    @classmethod
+    def history_shortcut(cls) -> Action | None:
+        """Call only when selecting a source key, never when recording output."""
+        key = ray.KeyboardKey
+        down = cls.keys_held_down | cls.pressed_keys | set(cls.presses)
+        if key.KEY_Z not in cls.presses or not down.intersection(
+            (key.KEY_LEFT_SUPER, key.KEY_RIGHT_SUPER)
+        ):
+            return None
+        if not down.issubset({key.KEY_Z, key.KEY_LEFT_SUPER, key.KEY_RIGHT_SUPER,
+                              key.KEY_LEFT_SHIFT, key.KEY_RIGHT_SHIFT}):
+            return None
+        # Command may already have entered the chord picker on a prior frame.
+        cls.keys_held_down.clear()
+        return 'redo' if down.intersection((key.KEY_LEFT_SHIFT, key.KEY_RIGHT_SHIFT)) else 'undo'
 
     @classmethod
     def listen_to_keys(cls):

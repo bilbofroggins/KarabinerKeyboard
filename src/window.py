@@ -17,7 +17,9 @@ class MyApp:
     def __init__(self):
 
         title = "Karabiner Keyboard"
+        ray.set_config_flags(ray.ConfigFlags.FLAG_WINDOW_RESIZABLE)
         ray.init_window(config.window_width, config.window_height, title)
+        ray.set_window_min_size(config.window_width, config.window_height)
         ray.set_target_fps(60)
         # Prevent escape key from quitting app
         ray.set_exit_key(ray.KeyboardKey.KEY_NULL)
@@ -26,7 +28,7 @@ class MyApp:
 
         # Unicode characters needed for keyboard display
         font_chars = [ord(char) for char in g.unicode_chars]
-        
+
         # Create proper C pointer for raylib 5.5+ API
         font_chars_ptr = ray.ffi.new('int[]', font_chars)
         g.special_font.append(ray.load_font_ex(font_path, 48, ray.ffi.cast('int *', font_chars_ptr), len(font_chars)))
@@ -41,6 +43,8 @@ class MyApp:
     def run(self):
         # Also stop when an update is ready: update.sh waits for this process to exit
         while not ray.window_should_close() and not self.content_panel.updater.restart_requested:
+            config.window_width = ray.get_screen_width()
+            config.window_height = ray.get_screen_height()
             KeyboardController.update()
 
             for panel in g.panel_registry:

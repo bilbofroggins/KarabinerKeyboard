@@ -153,7 +153,9 @@ After all drawing completes, `handle_clicks()` pops one callback and fires it if
 
 - The last-drawn interactive element under the mouse wins (LIFO stack).
 - Only one click action fires per frame.
-- Draw order determines click priority.
+- Draw order determines click priority. A banner under the mouse clears
+  pending clicks before registering its own links. Confirmation dialogs do
+  this for the entire window. Text fields defer click-to-focus too.
 
 ## Drawing Helper
 
@@ -169,6 +171,20 @@ An editor tab greys out its Confirm until something is entered, so Confirm
 never saves an empty binding. "Clear Key" is the way to remove one.
 
 For custom hover/click behavior, use `DrawingHelper.generic_clickable()` with separate draw/hover/click callbacks.
+
+## Picking Keys That Can't Be Typed
+
+The Keybind tab records what the user types (`KeyRecorder`), so it can only
+record keys raylib reports (`rl_to_kb_key_map`). **Pick a key…**
+(`KeyPicker`, `src/components/key_picker.py`) adds any key from
+`src/logic/output_keys.py`: the typeable keys plus groups of keys Karabiner
+can send but a Mac keyboard may lack or macOS keeps from the app (media,
+brightness, F13–F20, Japanese input keys, `fn`, `vk_none`). Only codes
+Karabiner can send go in the groups: `simple_modifications.json` in
+Karabiner-Elements marks f21–f24, lang3–9 and the PC editing keys (copy,
+paste, ...) `not_to`. Recording is paused while the picker is open, and
+modifiers held while clicking are added to the step (`held_modifiers()`).
+Give each new key a short `DISPLAY_LABELS` entry so it fits on a key cap.
 
 ## Text Boxes
 
@@ -218,18 +234,29 @@ The two ways of reading keys differ on purpose:
 `YAML_Config` (`src/logic/yaml_config.py`) holds the open keyboard and saves
 it after every change.
 
-- `save()` changes only a key's `type` and `data`. Its `if` condition and
-  `app` list (the latter only set by hand) are kept. Saving a layer key whose
+- `save()` keeps the `app` list and normally keeps `if`. A Toggle replaces
+  Get, so saving `conditional` removes `if` and `set_if_variable()` won't add
+  one to a toggle. Merging rejects a hand-written combination of the two.
+  Saving a layer key whose
   layer doesn't exist yet creates that layer, so a "New Layer" picked in the
   Layer tab appears only once the key is confirmed.
 - `delete_layer()` also deletes every key that switches to that layer
   (`keys_going_to()`). Such a key would turn on a layer variable that nothing
   turns off, and every key on the layers below only works while it is off. The
-  layer tab asks "Delete? Yes No" first.
-- `save()` and `delete_layer()` clear the lookup caches (`types`,
-  `overrides`, `simultaneous_overrides`; see Caching), which the keyboard
-  reads each frame. `set_if_variable()` drops only that key's `overrides`
-  entry.
+  layer tab asks "Delete? Yes No" first. That confirmation belongs to the
+  keyboard and layer together, not just the layer number.
+- `_finish_edit()` records the entire layers map as one undo step, clears
+  lookup caches and saves. `restore()` uses the same persistence path without
+  recording an extra edit. `EditHistory` stores snapshots per keyboard path
+  until exit. Reset records the opening snapshot as a new edit. Deleting a
+  keyboard or reloading different layers drops that path's old history.
+- `ContentPanel` consumes history shortcuts only in the source key picker.
+  The editor compares each tab's `draft()` with its value on open. A merge
+  with changes prompts for confirmation or discard, even for a hidden tab.
+  The editor stays attached to the original key across layer tab switches.
+- `EditorScroll` moves drawing and hit testing together. Section renderers
+  return their bottom row. `ListScroll` pages whole keyboard or layout rows;
+  never register callbacks for offscreen rows.
 
 ## Configuration
 
@@ -308,7 +335,8 @@ if cache_key in self.overrides:
 - **Click handlers:** `handle_clicks()` (`src/panels/click_handler.py`) catches any exception from a click callback, logs its traceback and shows "Something went wrong", so a bug doesn't quit the app. Still catch expected errors (`OSError` from a save) where they happen and say what failed.
 - **Writing files:** Use `write_text`/`write_yaml` from `src/logic/safe_write.py`: temp file in the same folder, fsync, `os.replace`. They follow symlinks and keep the file mode, so `karabiner.json` stays 0600.
 - **Keyboard files:** `YAML_Config.load()` never raises. A file it can't parse is moved aside to `<name>.yaml.broken` and the keyboard opens empty; key settings with the wrong shape are left out by `clean_layers()` and the original file is copied aside. Both go to the banner. If the file can't be moved aside, `save_blocked` stops it being overwritten. Key codes saved by 0.1.12 and older (`delete`, `keypad_divide`, ...; see `LEGACY_KEY_CODE_FIXES` in `src/logic/key_codes.py`) are renamed in memory by `rename_legacy_key_codes()`, so the file only changes on the next save. Merging also renames them, as a safety net for hand-edited files.
-- **Merging:** `merge_into_karabiner_config()` raises nothing; it returns False after reporting why. Each key setting is linted with `karabiner_cli` as a rule of its own, so Karabiner's errors name the key (`Layer 1, key j: unknown key_code ...`). `karabiner.json` is only written when every key setting passes.
+- **Recovery:** The top level and `layers` must both be mappings. Recovered empty or partial files carry `_recovery_pending: true` until a binding or layer edit is saved. This blocks merging the fallback even after restart. File access failures block both saving and merging without moving anything. A failed directory scan must never trigger first-run creation.
+- **Merging:** `merge_into_karabiner_config()` returns False after reporting errors or while waiting for removal confirmation. Each key setting is linted with `karabiner_cli` as a rule of its own, so Karabiner's errors name the key (`Layer 1, key j: unknown key_code ...`). The editor re-reads the selected profile and checks it against the approved removal target before deleting an installed rule.
 - **Usage statistics:** `_send_telemetry` logs a failure at `DEBUG` and never shows it; they are not the user's problem.
 
 ## Logging
@@ -345,8 +373,14 @@ class SomeSectionView(BaseView):
     def set_values(self, current_key):
         """Load section state from YAML_Config for the given key."""
 
-    def draw_section(self, row, col):
-        """Draw the section's UI starting at (row, col)."""
+    def draft(self) -> object:
+        """Return an immutable value for detecting unconfirmed edits."""
+
+    def can_submit(self) -> bool:
+        """Whether Confirm and Save & Merge can save this tab."""
+
+    def draw_section(self, row: int, col: int) -> int:
+        """Draw the section at (row, col) and return its bottom row."""
 
     def submit(self):
         """Save the current section state to YAML_Config."""
@@ -376,6 +410,14 @@ are also checked with `karabiner_cli`. After changing what the merge
 produces on purpose, run `task golden` to rewrite the `.json` files, and
 read `git diff tests/golden` to check the change is the one you meant. To
 cover something new, add a `.yaml` and run `task golden`.
+
+Karabiner uses the first manipulator that matches, so the order of the
+rule matters. `binding_manipulators` sorts each layer by `precedence`:
+chords first (bigger ones first), then shortcuts with more modifiers,
+then single keys, then by key name. The rule never depends on the order
+settings are stored in. `layers_fingerprint` hashes that generated rule,
+so a change to what the merge produces also shows the active keyboard as
+not merged.
 
 `tests/test_merge.py` checks that a merge leaves everything in
 `karabiner.json` except our rule as it was, in the same order. The file

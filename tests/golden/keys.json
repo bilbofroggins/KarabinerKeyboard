@@ -4,91 +4,6 @@
         {
             "type": "basic",
             "from": {
-                "key_code": "caps_lock",
-                "modifiers": {
-                    "optional": [
-                        "left_shift",
-                        "left_control",
-                        "left_alt",
-                        "left_command",
-                        "right_shift",
-                        "right_control",
-                        "right_alt",
-                        "right_command"
-                    ]
-                }
-            },
-            "conditions": [],
-            "to": [
-                {
-                    "key_code": "escape",
-                    "repeat": false,
-                    "modifiers": []
-                }
-            ]
-        },
-        {
-            "type": "basic",
-            "from": {
-                "key_code": "right_command",
-                "modifiers": {
-                    "optional": [
-                        "left_shift",
-                        "left_control",
-                        "left_alt",
-                        "left_command",
-                        "right_shift",
-                        "right_control",
-                        "right_alt",
-                        "right_command"
-                    ]
-                }
-            },
-            "conditions": [],
-            "to": [
-                {
-                    "key_code": "z",
-                    "repeat": false,
-                    "modifiers": [
-                        "left_shift",
-                        "left_command"
-                    ]
-                }
-            ]
-        },
-        {
-            "type": "basic",
-            "from": {
-                "key_code": "left_alt",
-                "modifiers": {
-                    "optional": [
-                        "left_shift",
-                        "left_control",
-                        "left_alt",
-                        "left_command",
-                        "right_shift",
-                        "right_control",
-                        "right_alt",
-                        "right_command"
-                    ]
-                }
-            },
-            "conditions": [],
-            "to": [
-                {
-                    "key_code": "left_command",
-                    "repeat": true,
-                    "modifiers": [
-                        "left_shift",
-                        "left_control",
-                        "left_alt"
-                    ]
-                }
-            ]
-        },
-        {
-            "type": "basic",
-            "from": {
                 "simultaneous": [
                     {
                         "key_code": "comma"
@@ -106,7 +21,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -115,7 +31,11 @@
                 {
                     "key_code": "caps_lock",
                     "repeat": false,
-                    "modifiers": []
+                    "modifiers": [],
+                    "hold_down_milliseconds": 200
+                },
+                {
+                    "key_code": "vk_none"
                 }
             ]
         },
@@ -132,7 +52,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ],
                     "mandatory": [
                         "left_command"
@@ -151,6 +72,33 @@
         {
             "type": "basic",
             "from": {
+                "key_code": "caps_lock",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "escape",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
                 "key_code": "f1",
                 "modifiers": {
                     "optional": [
@@ -161,7 +109,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -199,7 +148,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -223,7 +173,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -249,7 +200,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -259,6 +211,67 @@
                     "key_code": "delete_forward",
                     "repeat": false,
                     "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "left_alt",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "left_command",
+                    "repeat": true,
+                    "modifiers": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "right_command",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [],
+            "to": [
+                {
+                    "key_code": "z",
+                    "repeat": false,
+                    "modifiers": [
+                        "left_shift",
+                        "left_command"
+                    ]
                 }
             ]
         },
@@ -275,7 +288,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },

@@ -5,23 +5,31 @@
 </p>
 
 ## Overview
-Karabiner Keyboard is a user interface designed to simplify the customization of keyboard configurations using [Karabiner-Elements](https://github.com/pqrs-org/Karabiner-Elements). It eliminates the need to manually edit JSON files by providing a friendly UI for writing configurations directly to the Karabiner-Elements JSON file. This tool took inspiration from qmk, where users can adjust their keyboard settings through layers without diving into complex key overrides.
+Karabiner Keyboard gives Mac users QMK-style keyboard customization without having to learn [Karabiner-Elements](https://github.com/pqrs-org/Karabiner-Elements) JSON. For example, make Caps Lock send Escape when tapped and turn H, J, K and L into arrow keys while held.
 
 ## Instructions
 For the latest release, please check the [Releases](https://github.com/bilbofroggins/KarabinerKeyboard/releases) section of this repository. Download & extract the zip file. The app stores one yaml file per keyboard behind the scenes within ~/.config/karabiner_keyboard/keyboards that gets translated into a karabiner config rule called "KBKeyboard" underneath complex modifications.
 
-**Keyboards**: The sidebar lists your keyboards. Each one is a separate, named set of key settings, so you can keep completely different setups (for example a laptop and an external board with a keypad). Click a keyboard to edit it. The button in the top right writes the keyboard you are editing to Karabiner and makes it the active one (marked ● in the sidebar); only one keyboard is active at a time. It reads "Use this keyboard" on a keyboard that isn't active, "Merge changes" (orange, and the ● turns orange too) once the active keyboard has key settings Karabiner doesn't have yet, and "Merged" when they are the same. Layer tabs that don't fit on one row continue on a second. Use "+ New" to create a keyboard from a layout template, and the ⚙ next to the selected keyboard to rename it, change its layout or delete it (click ⚙ again, the keyboard's name or "Done" to go back to its keys).
+**Keyboards**: Click a keyboard in the sidebar to edit it, or **+ New** to start from a layout. Use ⚙ to rename the selected keyboard, change its layout or delete it. Resize the window or scroll over the keyboard, sidebar or layout list to see more. Hover over a key to see what its color and markings mean.
+
+**Confirm and Merge**: Confirm saves a binding to the keyboard file. **Use this keyboard** or **Merge** applies that keyboard to the currently selected Karabiner profile. If a binding has unsaved changes, Merge asks whether to **Save & Merge**, **Discard & Merge**, or **Cancel** and keep editing.
+
+**Chords**: A chord of regular keys (J+K) fires when you press them within about 50 ms of each other, in any order. A chord of only modifiers (both Shifts) fires when you hold either one and press the other. A key that sends Caps Lock holds it for 200 ms, because macOS ignores shorter Caps Lock presses. You'll be asked before an empty keyboard removes the installed `KBKeyboard` rule.
+
+The ● marks the last keyboard you merged and turns orange for local changes. The app doesn't track profile switches. After changing profiles in Karabiner, click **Merge** again even if you haven't edited any keys.
+
+**Undo and recovery**: Use **Undo** (⌘Z) or **Redo** (⇧⌘Z) for confirmed changes to keys, conditions and layers. Use the sidebar buttons while editing: the key recorder treats these shortcuts as literal input. **Reset Session** restores the selected keyboard's bindings to when you first opened it this session. You can undo the reset. Each keyboard keeps its own history until you quit. History doesn't change names, layouts or other keyboards, restore deleted keyboard files, or affect Karabiner until you merge.
 
 **Layouts**: A layout is a YAML file describing a keyboard's physical keys. The app ships with a Mac laptop layout and a full-size layout with a keypad. To add your own or use one someone shared, put the file in `~/.config/karabiner_keyboard/layouts/`; see [LAYOUTS.md](LAYOUTS.md) for the format.
 
 From the Keyboard panel, press the keys you want to change, or click on the key. You can configure keys using several types:
 
-**Keybinding**: Override the key with a single sequence or an array of "to" sequences. Type the keys to send: each key is one step, with any modifiers you hold, so typing `a` then `b` sends `a` then `b`.
+**Keybinding**: Override the key with a single sequence or an array of "to" sequences. Type the keys to send: each key is one step, with any modifiers you hold, so typing `a` then `b` sends `a` then `b`. For keys you can't type into the app, such as volume, brightness, F13–F20 on a laptop, or the Japanese Eisu and Kana keys, click **Pick a key…** and search by name. Hold Shift, Control, Option or Command while clicking a key to send it with them. Esc goes back to typing.
 
 **Layer**: Create keyboard layers with different activation modes:
-* Layer|MO = Momentary (layer activates while holding the key, resets when released)
-* Layer|LT = Layer with Tap (momentary layer, but taps the key if no layer keys were pressed). If the tap is only modifiers (e.g. just ⇧), tapping the key is a one-shot: the modifiers apply to the next key you press
-* Layer|TO = Toggle (one tap toggles the layer on; use another key to toggle back). Right now each tap also types the key itself
+* **MO**: Hold for a higher layer. Release to leave it.
+* **LT**: Hold for a higher layer, or tap alone to send a key. An empty tap sends the original key. A modifier-only tap (e.g. ⇧) applies to the next key you press.
+* **TO**: Tap alone to switch layers and stay there. This also sends the original key. Add a TO key on the destination layer to return to Default. The editor warns if it can't find an unconditional route back.
 
 Pick "New Layer" to send the key to a layer that doesn't exist yet; it is created when you confirm. Deleting a layer (the x on its tab) also deletes the keys that switch to it.
 
@@ -33,9 +41,7 @@ Pick "New Layer" to send the key to a layer that doesn't exist yet; it is create
 * **Get mode**: Make a key only activate when a variable is true (adds an `if` condition to what the key already does; "Remove condition" takes it off)
 * **Toggle mode**: Make a key toggle a variable between true/false
 
-Variables allow you to create modes (like vim mode, gaming mode, etc.) where certain keys only work when that mode is active, and other keys toggle the modes on/off.
-
-Then click the button in the top right ("Use this keyboard" or "Merge changes") to merge it to the Karabiner-Elements config file, and you should be good to go!
+Use separate keys for Get and Toggle. For example, let F5 toggle `work` and make J send the down arrow only when `work` is on. Confirming Toggle replaces the previous binding and any Get condition on that key.
 
 **Note**: Configuration and logs are stored in `~/.config/karabiner_keyboard/`: `app.log` for the app and `update.log` for updates. Errors also appear in a banner in the bottom-right corner; its "Show log" link opens `app.log`.
 

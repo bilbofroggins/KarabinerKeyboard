@@ -5,7 +5,7 @@ from src.config import config
 from src.logic.global_state import GlobalState
 from src.logic.keyboards import keyboard_manager
 from src.logic.layer_colors import layer_color
-from src.logic.merge_kb_config import merge_into_karabiner_config, write_enabled_flag
+from src.logic.merge_kb_config import write_enabled_flag
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 
@@ -24,12 +24,13 @@ def tab_label(layer: int) -> str:
 
 
 class LayerTabsView(BaseView):
-    def __init__(self, layer, on_layer_deleted):
+    def __init__(self, layer, on_layer_deleted, on_merge):
         """on_layer_deleted(layer, removed_keys) runs after a layer is deleted."""
         super().__init__()
         self.current_layer = layer
         self.on_layer_deleted = on_layer_deleted
-        self.confirming_delete = None  # the layer whose tab asks "Delete?"
+        self.on_merge = on_merge
+        self.confirming_delete: tuple[str, int] | None = None
         self.merge_feedback_frame = 0
         self.merge_feedback_state = None  # None, 'success', or 'failure'
 
@@ -82,13 +83,19 @@ class LayerTabsView(BaseView):
             draw_callback, hover_callback, click_callback
         )
 
-    def delete_layer(self, layer):
-        self.confirming_delete = None
+    def delete_layer(self, layer: int) -> None:
+        if not self.is_confirming(layer):
+            self.cancel_delete()
+            return
+        self.cancel_delete()
         removed = YAML_Config().delete_layer(layer)
         self.on_layer_deleted(layer, removed)
 
-    def ask_to_delete(self, layer):
-        self.confirming_delete = layer
+    def is_confirming(self, layer: int) -> bool:
+        return self.confirming_delete == (keyboard_manager().selected_id, layer)
+
+    def ask_to_delete(self, layer: int) -> None:
+        self.confirming_delete = (keyboard_manager().selected_id, layer)
 
     def cancel_delete(self):
         self.confirming_delete = None
@@ -108,7 +115,7 @@ class LayerTabsView(BaseView):
         return PAD * 2 + FONT if layer > 0 else 0
 
     def tab_width(self, layer):
-        if layer == self.confirming_delete:
+        if self.is_confirming(layer):
             return self._question_width()
         return PAD + self._label_width(layer) + PAD + self._close_width(layer)
 
@@ -193,7 +200,7 @@ class LayerTabsView(BaseView):
             if x > first_x and x + width + PAD > right_limit:
                 row += ROW_STEP
                 x = first_x
-            if layer == self.confirming_delete:
+            if self.is_confirming(layer):
                 self.draw_delete_question(layer, row, x)
             else:
                 self.draw_tab(layer, row, x)
@@ -205,9 +212,7 @@ class LayerTabsView(BaseView):
 
     # ---- merge button ----------------------------------------------------------
 
-    def merge_button_callback(self):
-        """Wrapper for merge that tracks success/failure state."""
-        success = merge_into_karabiner_config()
+    def show_merge_result(self, success: bool) -> None:
         self.merge_feedback_frame = GlobalState().frame
         self.merge_feedback_state = 'success' if success else 'failure'
 
@@ -237,11 +242,7 @@ class LayerTabsView(BaseView):
         status = manager.merge_status(manager.selected_id)
         if status == 'not_active':
             return "Use this keyboard ->", config.unmerged_color
-        if status == 'changed':
-            return "Merge changes ->", config.unmerged_color
-        if status == 'merged':
-            return "Merged", config.disabled_color
-        return "Merge to Config ->", config.button_color  # 'unknown'
+        return "Merge", config.button_color
 
     def draw_merge_button(self, row, right_edge):
         """Draw merge button with success/failure feedback."""
@@ -271,5 +272,5 @@ class LayerTabsView(BaseView):
         DrawingHelper.generic_clickable(
             row, col,
             button_width, config.small_font_size + config.small_padding * 2,
-            draw_callback, hover_callback, self.merge_button_callback, []
+            draw_callback, hover_callback, self.on_merge, []
         )

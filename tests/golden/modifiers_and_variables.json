@@ -4,7 +4,7 @@
         {
             "type": "basic",
             "from": {
-                "key_code": "right_shift",
+                "key_code": "f5",
                 "modifiers": {
                     "optional": [
                         "left_shift",
@@ -14,7 +14,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -23,23 +24,96 @@
                     "type": "variable_if",
                     "name": "layer1",
                     "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "work_mode",
+                    "value": 0
                 }
             ],
             "to": [
                 {
-                    "key_code": "left_shift"
-                }
-            ],
-            "to_if_alone": [
-                {
-                    "sticky_modifier": {
-                        "left_shift": "on"
+                    "set_variable": {
+                        "name": "work_mode",
+                        "value": 1
                     }
                 }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f5",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "work_mode",
+                    "value": 1
+                }
             ],
-            "parameters": {
-                "basic.to_if_alone_timeout_milliseconds": 86400000
-            }
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "work_mode",
+                        "value": 0
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "f6",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "work_mode",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "shell_command": "open -a Slack"
+                }
+            ]
         },
         {
             "type": "basic",
@@ -54,7 +128,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -98,7 +173,7 @@
         {
             "type": "basic",
             "from": {
-                "key_code": "f5",
+                "key_code": "right_shift",
                 "modifiers": {
                     "optional": [
                         "left_shift",
@@ -108,7 +183,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },
@@ -117,59 +193,23 @@
                     "type": "variable_if",
                     "name": "layer1",
                     "value": 0
-                },
-                {
-                    "type": "variable_if",
-                    "name": "work_mode",
-                    "value": 0
                 }
             ],
             "to": [
                 {
-                    "set_variable": {
-                        "name": "work_mode",
-                        "value": 1
-                    }
-                }
-            ]
-        },
-        {
-            "type": "basic",
-            "from": {
-                "key_code": "f5",
-                "modifiers": {
-                    "optional": [
-                        "left_shift",
-                        "left_control",
-                        "left_alt",
-                        "left_command",
-                        "right_shift",
-                        "right_control",
-                        "right_alt",
-                        "right_command"
-                    ]
-                }
-            },
-            "conditions": [
-                {
-                    "type": "variable_if",
-                    "name": "layer1",
-                    "value": 0
-                },
-                {
-                    "type": "variable_if",
-                    "name": "work_mode",
-                    "value": 1
+                    "key_code": "left_shift"
                 }
             ],
-            "to": [
+            "to_if_alone": [
                 {
-                    "set_variable": {
-                        "name": "work_mode",
-                        "value": 0
+                    "sticky_modifier": {
+                        "left_shift": "on"
                     }
                 }
-            ]
+            ],
+            "parameters": {
+                "basic.to_if_alone_timeout_milliseconds": 86400000
+            }
         },
         {
             "type": "basic",
@@ -184,42 +224,8 @@
                         "right_shift",
                         "right_control",
                         "right_alt",
-                        "right_command"
-                    ]
-                }
-            },
-            "conditions": [
-                {
-                    "type": "variable_if",
-                    "name": "layer1",
-                    "value": 0
-                },
-                {
-                    "type": "variable_if",
-                    "name": "work_mode",
-                    "value": 1
-                }
-            ],
-            "to": [
-                {
-                    "shell_command": "open -a Slack"
-                }
-            ]
-        },
-        {
-            "type": "basic",
-            "from": {
-                "key_code": "f6",
-                "modifiers": {
-                    "optional": [
-                        "left_shift",
-                        "left_control",
-                        "left_alt",
-                        "left_command",
-                        "right_shift",
-                        "right_control",
-                        "right_alt",
-                        "right_command"
+                        "right_command",
+                        "caps_lock"
                     ]
                 }
             },

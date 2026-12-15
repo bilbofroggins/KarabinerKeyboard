@@ -1,9 +1,12 @@
+import copy
 import json
 import logging
 import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Callable
+from typing import NamedTuple
 
 from src.config import config
 from src.logic.key_codes import canonical_key_code
@@ -14,14 +17,19 @@ from src.logic.paths import tilde
 from src.logic.safe_write import write_text
 from src.logic.yaml_config import YAML_Config
 
-
 # Constants
 KARABINER_CONFIG_PATH = config.kb_config_location
 RULE_DESCRIPTION = "KBKeyboard"
+# Karabiner counts Caps Lock being on as a modifier. Without it here, no
+# binding (including a Caps Lock toggle) would work while Caps Lock is on.
 OPTIONAL_MODIFIERS = [
     "left_shift", "left_control", "left_alt", "left_command",
-    "right_shift", "right_control", "right_alt", "right_command"
+    "right_shift", "right_control", "right_alt", "right_command", "caps_lock"
 ]
+# macOS ignores Caps Lock presses shorter than about 100 ms (its accidental
+# keystroke prevention), so a sent Caps Lock is held this long. Karabiner's
+# docs: complex-modifications-manipulator-definition/to/hold-down-milliseconds
+CAPS_LOCK_HOLD_MILLISECONDS = 200
 # Installed with Karabiner-Elements.
 KARABINER_CLI = '/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli'
 LINT_TIMEOUT_SECONDS = 10
@@ -183,6 +191,48 @@ def build_from_dict(key):
 def _key_manipulators(key, details, layer_num, max_layer) -> list[dict]:
     """The Karabiner manipulators for one key setting. Raises ValueError,
     TypeError, KeyError or AttributeError if the setting can't be converted."""
+    manipulators = _setting_manipulators(key, details, layer_num, max_layer)
+    for manipulator in manipulators:
+        _hold_caps_lock(manipulator)
+    return [variant for manipulator in manipulators
+            for variant in _in_any_order(key, manipulator)]
+
+
+def _in_any_order(key: str, manipulator: dict) -> list[dict]:
+    """A chord of only modifiers (both Shifts, say) as one manipulator per
+    key, each with that key pressed last while the others are held, so the
+    chord works in any order. Other settings are returned unchanged.
+
+    Karabiner's own "Press Left Shift and Right Shift together to toggle Caps
+    Lock" rule does the same. A chord with a regular key uses
+    from.simultaneous, which already accepts any order.
+    """
+    keys = [k.strip() for k in key.split(',')]
+    if len(keys) < 2 or not all(k in modification_keys for k in keys):
+        return [manipulator]
+    variants = []
+    for last in keys:
+        variant = copy.deepcopy(manipulator)
+        variant['from']['key_code'] = last
+        variant['from']['modifiers']['mandatory'] = [k for k in keys if k != last]
+        variants.append(variant)
+    return variants
+
+
+def _hold_caps_lock(manipulator: dict) -> None:
+    """Hold each Caps Lock this manipulator sends long enough for macOS to
+    notice it. In `to`, a trailing vk_none makes the hold apply rather than
+    following the physical key's release, as Karabiner's docs show."""
+    for field in ('to', 'to_if_alone', 'to_if_held_down', 'to_after_key_up'):
+        events = manipulator.get(field) or []
+        for event in events:
+            if event.get('key_code') == 'caps_lock':
+                event.setdefault('hold_down_milliseconds', CAPS_LOCK_HOLD_MILLISECONDS)
+        if field == 'to' and events and events[-1].get('key_code') == 'caps_lock':
+            events.append({'key_code': 'vk_none'})
+
+
+def _setting_manipulators(key, details, layer_num, max_layer) -> list[dict]:
     key_data = details['data']
     key_type = details['type']
     apps = details.get('app', None)
@@ -192,6 +242,9 @@ def _key_manipulators(key, details, layer_num, max_layer) -> list[dict]:
     conditions = build_conditions(layer_num, max_layer, apps)
 
     # Add custom 'if' variable condition if present
+    if if_variable and key_type == 'conditional':
+        raise ValueError("Choose Get or Toggle, not both. Remove the condition "
+                         "or confirm the toggle again.")
     if if_variable:
         conditions.append({
             "type": "variable_if",
@@ -395,17 +448,35 @@ def _key_manipulators(key, details, layer_num, max_layer) -> list[dict]:
     return [manipulator]
 
 
+def precedence(key: str) -> tuple[int, int, str]:
+    """Sort key putting a layer's more specific settings first.
+
+    Karabiner uses the first manipulator that matches, top to bottom. A plain
+    `j` also matches while Command is held, and starts before a `j,k` chord
+    can, so chords come first (bigger ones first), then shortcuts with more
+    modifiers, then single keys. The key name breaks ties, so the rule never
+    depends on the order settings happen to be stored in the file.
+    """
+    parts = [part.strip() for part in key.split(',')]
+    # A chord of only modifiers is one key pressed with the others held.
+    keys = max(1, sum(part not in modification_keys for part in parts))
+    return -keys, -(len(parts) - keys), key
+
+
 def binding_manipulators(yaml_data: dict) -> list[tuple[str, list[dict]]]:
-    """Each key setting's binding_label and Karabiner manipulators.
+    """Each key setting's binding_label and Karabiner manipulators, in the
+    order they go in the rule (see precedence).
 
     Raises MergeError naming the first key setting that can't be converted.
     """
     layers = yaml_data['layers']
     max_layer = max((int(layer) for layer in layers), default=0)
     result = []
-    for layer, keys in layers.items():
+    # Each layer's conditions exclude the others, so only the order within a
+    # layer changes what a key does. Layers go in number order to read well.
+    for layer, keys in sorted(layers.items(), key=lambda item: int(item[0])):
         layer_num = int(layer)
-        for key, details in keys.items():
+        for key, details in sorted(keys.items(), key=lambda item: precedence(str(item[0]))):
             label = binding_label(layer_num, key)
             try:
                 manipulators = _key_manipulators(key, details, layer_num, max_layer)
@@ -538,14 +609,25 @@ MERGE_FAILED = "Couldn't merge the keyboard"
 WOULD_REJECT = "Karabiner-Elements would reject this keyboard"
 
 
-def merge_into_karabiner_config() -> bool:
+class RemovalTarget(NamedTuple):
+    """Snapshot of the selected profile, including the rule about to be removed."""
+    profile_index: int
+    profile: dict
+
+
+def merge_into_karabiner_config(
+    confirm_removal: Callable[[RemovalTarget], bool] | None = None,
+) -> bool:
     """Merge the open keyboard's rule into the Karabiner configuration file
     and make it the active keyboard.
 
-    Returns False, after showing why in the error banner, if karabiner.json
-    was left unchanged.
+    Returns False if waiting for confirmation or after reporting an error.
+    In either case karabiner.json is left unchanged.
     """
     try:
+        if YAML_Config().merge_blocked:
+            raise MergeError("The keyboard couldn't be fully loaded. Restore the "
+                             "file or save an edit before merging.")
         bindings = binding_manipulators(YAML_Config().data)
         fingerprint = layers_fingerprint(YAML_Config().data)
 
@@ -563,7 +645,8 @@ def merge_into_karabiner_config() -> bool:
 
         new_rule = build_rule(bindings)
         config_data = load_karabiner_config()
-        rules = profile_rules(get_selected_profile(config_data))
+        profile = get_selected_profile(config_data)
+        rules = profile_rules(profile)
         existing_rule = find_rule_by_description(rules, RULE_DESCRIPTION)
 
         if not new_rule['manipulators']:
@@ -573,6 +656,9 @@ def merge_into_karabiner_config() -> bool:
             # settings window. Removing the rule gives the intended result:
             # no changes to any key.
             if existing_rule:
+                target = RemovalTarget(config_data['profiles'].index(profile), profile)
+                if confirm_removal is not None and not confirm_removal(target):
+                    return False
                 rules.remove(existing_rule)
             logger.info("No key settings: rule '%s' removed", RULE_DESCRIPTION)
         elif existing_rule:

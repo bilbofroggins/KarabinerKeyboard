@@ -14,6 +14,7 @@ from src.logic.text_editing import (
     word_left,
     word_right,
 )
+from src.panels.click_handler import ClickHandler
 
 Key = ray.KeyboardKey
 BLINK_FRAMES = 30
@@ -115,8 +116,8 @@ class TextInput:
         if is_hovering:
             MouseController.set_hand_type(True)
         clicked = ray.is_mouse_button_pressed(ray.MouseButton.MOUSE_BUTTON_LEFT)
-        if clicked:
-            self.is_focused = is_hovering
+        if clicked and not is_hovering:
+            self.is_focused = False
         if self.is_focused:
             self.handle_input()
 
@@ -131,7 +132,8 @@ class TextInput:
         text_x = col + config.small_padding
         text_y = row + config.small_padding
         if clicked and is_hovering:
-            self._move(index_at(offsets, mouse.x - text_x + self.scroll))
+            index = index_at(offsets, mouse.x - text_x + self.scroll)
+            ClickHandler.append(self._focus_at, [index])
         self.scroll = scroll_to_show(self.scroll, offsets[self.cursor_position], offsets[-1],
                                      width - config.small_padding * 2)
 
@@ -163,6 +165,10 @@ class TextInput:
         if char in MARKERS:
             return MARKERS[char]
         return char if TextFont.has_glyph(char) else MISSING
+
+    def _focus_at(self, index: int) -> None:
+        self.is_focused = True
+        self._move(index)
 
     def _insert(self, new: str) -> None:
         new = clean_text(new, self.allow_line_breaks)

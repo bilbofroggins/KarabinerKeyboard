@@ -3,6 +3,7 @@ import os
 
 import yaml
 
+from src.logic.edit_history import Action, EditHistory
 from src.logic.notices import describe_os_error, notices
 from src.logic.paths import tilde
 from src.logic.safe_write import copy_aside, move_aside, write_yaml
@@ -45,6 +46,9 @@ class YAML_Config:
     data: dict
     # Set when the file couldn't be read or moved aside, so saving would overwrite it.
     save_blocked: bool
+    last_save_ok: bool
+    history: EditHistory
+    _histories: dict[str, EditHistory]
     overrides: dict
     types: dict
     simultaneous_overrides: dict
@@ -55,6 +59,7 @@ class YAML_Config:
             instance.path = ''
             instance.data = {'layers': {0: {}}}
             instance.save_blocked = False
+            instance._histories = {}
             instance._clear_caches()
             cls._instance = instance
             # Imported here: the manager imports this module too.
@@ -67,32 +72,47 @@ class YAML_Config:
         self.types = {}
         self.simultaneous_overrides = {}
 
-    def load(self, path):
+    @property
+    def merge_blocked(self) -> bool:
+        return self.save_blocked or self.data.get('_recovery_pending') is True
+
+    def load(self, path: str) -> None:
         """Switch to the keyboard stored at path.
 
-        Never raises. A file that can't be read is moved aside and the
-        keyboard opens empty; settings with the wrong shape are left out and
-        a copy of the file is kept. Both are shown in the error banner.
+        Invalid documents are moved aside. A missing or inaccessible file
+        is left alone. Malformed individual settings are left out after
+        keeping a copy of the original. The banner explains the problem.
         Old key names are renamed in memory only; the file is updated the
         next time the keyboard is saved.
         """
         from src.logic.keyboards import (
             clean_layers,
+            keyboard_structure_problem,
             normalize_keyboard_data,
             rename_legacy_key_codes,
         )
         self.path = path
         self.save_blocked = False
+        self.last_save_ok = True
         self._clear_caches()
         file_id = os.path.splitext(os.path.basename(path))[0]
         try:
             with open(path, encoding='utf-8') as file:
                 data = yaml.safe_load(file)
-        except FileNotFoundError:
+        except OSError as e:
+            # A missing path or a temporary access failure is not evidence of
+            # corruption. Only KeyboardManager should create a new keyboard.
             data = None
-        except (OSError, yaml.YAMLError, UnicodeDecodeError) as e:
+            self.save_blocked = True
+            notices.report("Couldn't open the keyboard", describe_os_error(e))
+        except (yaml.YAMLError, UnicodeDecodeError) as e:
             data = None
             self._set_aside_unreadable(file_id, e)
+        else:
+            problem = keyboard_structure_problem(data)
+            if problem:
+                self._set_aside_unreadable(file_id, yaml.YAMLError(problem))
+                data = None
         self.data = normalize_keyboard_data(data, file_id)
         dropped = clean_layers(self.data)
         renamed, clashes = rename_legacy_key_codes(self.data)
@@ -103,7 +123,37 @@ class YAML_Config:
         if dropped:
             self._keep_copy_of_dropped(dropped)
         if (data is None or dropped) and not self.save_blocked:
-            self._save_or_report()
+            # Opening the fallback after a switch or restart must not turn
+            # recovery into approval to replace the installed mappings.
+            self.data['_recovery_pending'] = True
+            self.last_save_ok = self._save_or_report()
+
+        layers = self.data['layers']
+        previous = self._histories.get(path)
+        if previous is None or self.merge_blocked or not previous.matches(layers):
+            previous = self._histories[path] = EditHistory(layers)
+        self.history = previous
+
+    def forget_history(self, path: str) -> None:
+        """A new keyboard can reuse a deleted keyboard's file name."""
+        self._histories.pop(path, None)
+
+    def _finish_edit(self) -> None:
+        self.history.record(self.data['layers'])
+        self._persist_edit()
+
+    def _persist_edit(self) -> None:
+        self._clear_caches()
+        recovering = self.data.pop('_recovery_pending', False)
+        self.last_save_ok = self._save_or_report()
+        if recovering and not self.last_save_ok:
+            self.data['_recovery_pending'] = True
+
+    def restore(self, action: Action) -> None:
+        if not self.history.available(action):
+            return
+        self.data['layers'] = self.history.apply(action)
+        self._persist_edit()
 
     def _set_aside_unreadable(self, file_id: str, error: Exception) -> None:
         title = f"Couldn't read keyboard '{file_id}'"
@@ -139,6 +189,7 @@ class YAML_Config:
             raise PermissionError(f"{tilde(self.path)} couldn't be read, so it is not "
                                   "overwritten")
         write_yaml(self.path, self.data)
+        self.last_save_ok = True
 
     def _save_or_report(self) -> bool:
         """Save after an edit. A failure goes to the error banner, not up to
@@ -156,7 +207,7 @@ class YAML_Config:
         layer = int(layer)
         if layer not in self.data['layers']:
             self.data['layers'][layer] = {}
-            self._save_or_report()
+            self._finish_edit()
 
     def layers(self):
         return self.data.get('layers', {}).keys()
@@ -181,15 +232,14 @@ class YAML_Config:
         for number, key in removed:
             del self.data['layers'][number][key]
         self.data['layers'].pop(layer, None)
-        self._clear_caches()
-        self._save_or_report()
+        self._finish_edit()
         return removed
 
     def save(self, layer, key, type, data, if_variable=None):
         """Set what a key does. type None removes the key's setting.
 
-        Only 'type' and 'data' change: a condition ('if') or app list ('app')
-        the key already has is kept. A layer key whose layer doesn't exist
+        Keep the existing app list and condition, except when a toggle
+        replaces the condition. A layer key whose layer doesn't exist
         yet creates it.
         """
         layers = self.data['layers']
@@ -198,15 +248,16 @@ class YAML_Config:
             keys.pop(key, None)
         else:
             setting = {**keys.get(key, {}), 'type': type, 'data': data}
-            if if_variable:
+            if type == 'conditional':
+                setting.pop('if', None)
+            elif if_variable:
                 setting['if'] = if_variable
             keys[key] = setting
             target = layer_target(type, data)
             if target is not None:
                 layers.setdefault(target, {})
 
-        self._clear_caches()
-        self._save_or_report()
+        self._finish_edit()
 
     def get_if_variable(self, layer, key):
         """Get the 'if' variable for a key, if it exists."""
@@ -219,24 +270,14 @@ class YAML_Config:
     def set_if_variable(self, layer, key, if_variable):
         """Set or remove the 'if' variable for a key without changing its type/data."""
         layer = int(layer)
-        cache_key = str(layer) + ':' + key
-
-        if key not in self.data['layers'][layer]:
-            # Key doesn't exist, can't set condition
+        setting = self.data['layers'][layer].get(key)
+        if not setting or (if_variable and setting['type'] == 'conditional'):
             return
-
         if if_variable:
-            self.data['layers'][layer][key]['if'] = if_variable
+            setting['if'] = if_variable
         else:
-            # Remove the if condition
-            if 'if' in self.data['layers'][layer][key]:
-                del self.data['layers'][layer][key]['if']
-
-        # Clear cache
-        if cache_key in self.overrides:
-            del self.overrides[cache_key]
-
-        self._save_or_report()
+            setting.pop('if', None)
+        self._finish_edit()
 
     def key_type(self, layer, key_to_check):
         layer = int(layer)

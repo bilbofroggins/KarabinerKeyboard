@@ -17,6 +17,9 @@ import logging
 import os
 import re
 import shutil
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import yaml
@@ -70,15 +73,54 @@ def _write_yaml(path: str, data: object) -> None:
         raise
 
 
+@contextmanager
+def _new_keyboard_file(path: str) -> Iterator[str]:
+    """Publish a complete file without replacing even a dangling symlink.
+
+    write_yaml follows symlinks and replaces existing files. Stage the write
+    on the same filesystem, then link it into place only if the name is free.
+    """
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as folder:
+        staged = os.path.join(folder, 'keyboard.yaml')
+        yield staged
+        os.link(staged, path)
+
+
+# layers_fingerprint by the key settings it was computed from. The status is
+# drawn every frame; building the rule each time would be wasted work.
+_fingerprints: dict[str, str] = {}
+
+
 def layers_fingerprint(data: dict) -> str:
-    """A short hash of a keyboard's key settings, the part a merge puts in
-    karabiner.json. Its name and layout don't count."""
+    """A short hash of the manipulators a merge would put in karabiner.json
+    for this keyboard. Its name and layout don't count.
+
+    It hashes the generated rule, not the settings, so an app update that
+    changes the rule built from the same settings shows the keyboard as not
+    merged until it's merged again.
+    """
     layers = data.get('layers', {})
     try:
-        text = json.dumps(layers, sort_keys=True, default=str)
+        source = json.dumps(layers, sort_keys=True, default=str)
     except TypeError:  # keys of mixed types can't be sorted
-        text = repr(layers)
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+        source = repr(layers)
+    fingerprint = _fingerprints.get(source)
+    if fingerprint is None:
+        # merge_kb_config imports this module.
+        from src.logic.merge_kb_config import MergeError, binding_manipulators
+        try:
+            # The rule doesn't depend on the order settings are stored in
+            # (see merge_kb_config.precedence), so caching by the sorted
+            # settings is safe.
+            rule = [m for _, manipulators in binding_manipulators({'layers': layers})
+                    for m in manipulators]
+            text = json.dumps(rule, sort_keys=True)
+        except (MergeError, ValueError, TypeError, KeyError, AttributeError):
+            text = 'unconvertible ' + source  # can't be merged as it is
+        if len(_fingerprints) >= 64:
+            _fingerprints.clear()
+        fingerprint = _fingerprints[source] = hashlib.sha256(text.encode()).hexdigest()[:16]
+    return fingerprint
 
 
 def _file_signature(path: str) -> tuple[int, int]:
@@ -92,6 +134,20 @@ def _file_signature(path: str) -> tuple[int, int]:
 
 def new_keyboard_data(name: str, layout: str) -> dict:
     return {'name': name, 'layout': layout, 'layers': {0: {}}}
+
+
+def keyboard_structure_problem(data: object) -> str | None:
+    """Check the document before normalization can hide a missing keyboard.
+
+    An empty layers map is valid. clean_layers handles individual entries.
+    """
+    if not isinstance(data, dict):
+        return "The keyboard must be a mapping"
+    if 'layers' not in data:
+        return "The keyboard is missing 'layers'"
+    if not isinstance(data['layers'], dict):
+        return "'layers' must be a mapping"
+    return None
 
 
 def normalize_keyboard_data(data: object, fallback_name: str) -> dict:
@@ -267,15 +323,30 @@ class KeyboardManager:
         self._info_cache: dict[str, tuple[tuple[int, int], KeyboardInfo]] = {}
         # The same for layers_fingerprint of a keyboard that isn't open.
         self._fingerprint_cache: dict[str, tuple[tuple[int, int], str]] = {}
+        self._listing_failed = False
         self._ensure_initialized()
 
     # ---- setup -------------------------------------------------------------
 
     def _ensure_initialized(self) -> None:
         self._load_state()
-        if not self._keyboard_ids():
-            self._create_first_keyboard()
-        ids = self._keyboard_ids()
+        try:
+            os.makedirs(self.keyboards_dir, exist_ok=True)
+            ids = self._keyboard_ids()
+            if not ids:
+                self._create_first_keyboard()
+                ids = [DEFAULT_KEYBOARD_ID]
+        except (OSError, yaml.YAMLError) as e:
+            if not self._listing_failed:
+                notices.report("Couldn't set up keyboards", describe_os_error(e))
+            # Don't repair state or create files from an unknown inventory.
+            # Only use a saved selection if it names a file in this folder.
+            selected = self.state['selected']
+            if (not selected or selected.startswith('.') or '\0' in selected
+                    or os.path.basename(selected) != selected
+                    or not os.path.isfile(self.keyboard_path(selected))):
+                self.state['selected'] = DEFAULT_KEYBOARD_ID
+            return
         if self.state.get('selected') not in ids:
             self.state['selected'] = ids[0]
         if self.state.get('active') not in ids:
@@ -289,24 +360,33 @@ class KeyboardManager:
         The old file is copied, not moved, so an older app version still works.
         """
         path = self.keyboard_path(DEFAULT_KEYBOARD_ID)
-        data: object = None
         migrated = False
-        if os.path.exists(self.legacy_path):
+        with _new_keyboard_file(path) as staged:
             try:
                 data = _read_yaml(self.legacy_path)
+                problem = keyboard_structure_problem(data)
+                if problem:
+                    raise yaml.YAMLError(problem)
+            except FileNotFoundError:
+                if os.path.lexists(self.legacy_path):  # dangling legacy link
+                    raise
+                fresh = new_keyboard_data(DEFAULT_KEYBOARD_NAME, DEFAULT_LAYOUT_ID)
+                _write_yaml(staged, fresh)
+            except yaml.YAMLError as e:
+                # Let the editor recover the exact document, including its
+                # merge protection. Never present it as a valid empty migration.
+                shutil.copyfile(self.legacy_path, staged)
+                notices.report("Couldn't migrate the old keyboard",
+                               f"{e}. The original is still at {self.legacy_path}.")
+            else:
+                normalized = normalize_keyboard_data(data, DEFAULT_KEYBOARD_NAME)
+                _write_yaml(staged, normalized)
                 migrated = True
-            except (OSError, yaml.YAMLError) as e:
-                logger.error("Failed to read old config %s: %s", self.legacy_path, str(e))
-                backup = self.legacy_path + '.unreadable'
-                shutil.copyfile(self.legacy_path, backup)
-                logger.error("Kept a copy of it at %s", backup)
-        data = normalize_keyboard_data(data, DEFAULT_KEYBOARD_NAME)
-        data['name'] = data.get('name') or DEFAULT_KEYBOARD_NAME
-        _write_yaml(path, data)
         self.state['selected'] = DEFAULT_KEYBOARD_ID
         # The old app had exactly one config and merged it, so treat it as
         # the one in Karabiner. A fresh install has nothing merged yet.
         self.state['active'] = DEFAULT_KEYBOARD_ID if migrated else None
+        self.state['merged'] = None
         logger.info("Created keyboard %s (migrated=%s)", path, migrated)
 
     def _load_state(self) -> None:
@@ -338,8 +418,14 @@ class KeyboardManager:
     def _keyboard_ids(self) -> list[str]:
         try:
             names = os.listdir(self.keyboards_dir)
-        except OSError:
-            return []
+        except OSError as e:
+            # The list panel retries every frame. Report once per outage,
+            # and never let callers mistake a failed scan for an empty one.
+            if not self._listing_failed:
+                notices.report("Couldn't list keyboards", describe_os_error(e))
+            self._listing_failed = True
+            raise
+        self._listing_failed = False
         return sorted(
             name[:-len('.yaml')]
             for name in names
@@ -365,8 +451,12 @@ class KeyboardManager:
 
     def keyboards(self) -> list[KeyboardInfo]:
         """All keyboards, sorted by name."""
+        try:
+            ids = self._keyboard_ids()
+        except OSError:
+            return []  # Already reported; keep drawing and retry next frame.
         result = []
-        for keyboard_id in self._keyboard_ids():
+        for keyboard_id in ids:
             if keyboard_id == self.selected_id:
                 data = self._selected_data()
                 result.append(KeyboardInfo(keyboard_id, data['name'], data['layout']))
@@ -427,12 +517,16 @@ class KeyboardManager:
         name = name.strip()
         keyboard_id = self._unique_id(name)
         data = new_keyboard_data(name, layout)
-        _write_yaml(self.keyboard_path(keyboard_id), data)
+        with _new_keyboard_file(self.keyboard_path(keyboard_id)) as staged:
+            _write_yaml(staged, data)
         return keyboard_id
 
     def select(self, keyboard_id: str) -> None:
         if keyboard_id not in self._keyboard_ids():
             raise KeyError(keyboard_id)
+        self._select_known(keyboard_id)
+
+    def _select_known(self, keyboard_id: str) -> None:
         self.state['selected'] = keyboard_id
         self._save_state()
         from src.logic.yaml_config import YAML_Config
@@ -494,8 +588,11 @@ class KeyboardManager:
             data = self._selected_data()
         else:
             yaml_config = None
-            data = normalize_keyboard_data(_read_yaml(self.keyboard_path(keyboard_id)),
-                                           keyboard_id)
+            raw = _read_yaml(self.keyboard_path(keyboard_id))
+            problem = keyboard_structure_problem(raw)
+            if problem:
+                raise yaml.YAMLError(problem)
+            data = normalize_keyboard_data(raw, keyboard_id)
         if name is not None:
             data['name'] = name.strip()
         if layout is not None:
@@ -518,10 +615,15 @@ class KeyboardManager:
         except FileNotFoundError:
             # Already gone is fine; the state below still needs cleaning up.
             logger.info("Keyboard file for %s was already deleted", keyboard_id)
+        from src.logic.yaml_config import YAML_Config
+        if YAML_Config._instance is not None:
+            YAML_Config._instance.forget_history(self.keyboard_path(keyboard_id))
         if self.active_id == keyboard_id:
             self.state['active'] = None
             self.state['merged'] = None
         if self.selected_id == keyboard_id:
-            remaining = [k for k in self.keyboards() if k.id != keyboard_id]
-            self.select(remaining[0].id)
-        self._save_state()
+            # Use the successful scan; a second scan could fail after removal.
+            remaining = (self._keyboard_info(i) for i in ids if i != keyboard_id)
+            self._select_known(min(remaining, key=lambda k: (k.name.lower(), k.id)).id)
+        else:
+            self._save_state()

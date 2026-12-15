@@ -6,11 +6,11 @@ from src.logic.event_bus import EventBus
 from src.logic.global_state import GlobalState
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
+from src.views.section_types.conditional_section_view import ConditionalSectionView
 from src.views.section_types.keybind_section_view import KeybindSectionView
 from src.views.section_types.layer_section_view import LayerSectionView
 from src.views.section_types.osm_section_view import OSMSectionView
 from src.views.section_types.shell_section_view import ShellSectionView
-from src.views.section_types.conditional_section_view import ConditionalSectionView
 
 
 class EditView(BaseView):
@@ -26,6 +26,15 @@ class EditView(BaseView):
             "Conditional": ConditionalSectionView(current_key, self.reset_current_key)
         }
         self.section_shown = self.sections["Keybind"]
+        self._opened: dict[str, object] = {}
+
+    def changed_tabs(self) -> list[str]:
+        """Put the visible tab first, but don't miss edits on hidden tabs."""
+        if self.current_key[0] is None:
+            return []
+        changed = [name for name, section in self.sections.items()
+                   if section.draft() != self._opened.get(name)]
+        return sorted(changed, key=lambda name: self.sections[name] is not self.section_shown)
 
     def reset_current_key(self):
         GlobalState().input_focus = 'keyboard'
@@ -63,6 +72,7 @@ class EditView(BaseView):
             # Always load conditional section data (if it exists) regardless of which section is shown
             if self.section_shown != self.sections["Conditional"]:
                 self.sections["Conditional"].set_values(self.current_key)
+        self._opened = {name: section.draft() for name, section in self.sections.items()}
 
     def draw_section_titles(self, row, col):
         def click_callback(section_name):
@@ -75,11 +85,17 @@ class EditView(BaseView):
             has_if_condition = YAML_Config().get_if_variable(layer, key) is not None
 
         for section_name, section_view in self.sections.items():
-            # Draw Conditional button with special color if it has an 'if' condition
+            selected = self.section_shown is section_view
             if section_name == "Conditional" and has_if_condition:
-                width = DrawingHelper.button_with_color(section_name, type(self.section_shown) == type(section_view), row, col, config.font_size, click_callback, [section_name], ray.ORANGE)
+                width = DrawingHelper.button_with_color(
+                    section_name, selected, row, col, config.font_size,
+                    click_callback, [section_name], ray.ORANGE,
+                )
             else:
-                width = DrawingHelper.button(section_name, type(self.section_shown) == type(section_view), row, col, config.font_size, click_callback, [section_name])
+                width = DrawingHelper.button(
+                    section_name, selected, row, col, config.font_size,
+                    click_callback, [section_name],
+                )
 
             col += width + config.small_padding
 
@@ -87,11 +103,10 @@ class EditView(BaseView):
 
         return row + config.font_size + config.generic_padding
 
-    def draw_edit_section(self, col, row):
+    def draw_edit_section(self, col: int, row: int) -> int:
         if not self.current_key[0]:
-            return False
+            return row
 
         DrawingHelper.clickable_link("X", row, config.window_width - 50, config.font_size, ray.MAROON, self.reset_current_key, [])
         row = self.draw_section_titles(row, col)
-        if self.section_shown:
-            self.section_shown.draw_section(row, col)
+        return self.section_shown.draw_section(row, col)

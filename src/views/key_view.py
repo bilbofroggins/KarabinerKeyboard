@@ -1,26 +1,89 @@
-import random
 from collections import defaultdict
-from functools import lru_cache
 
 import pyray as ray
 
 import src.panels.global_vars as g
+from src.components import tooltip
 from src.components.drawing_helper import DrawingHelper
 from src.config import config
 from src.logic.event_bus import EventBus
 from src.logic.global_state import GlobalState
 from src.logic.key_codes import display_label
-from src.logic.key_mappings import get_shifted_key, modification_keys, shift_mapping
+from src.logic.key_mappings import (
+    get_shifted_key,
+    is_one_shot_tap,
+    modification_keys,
+    shift_mapping,
+)
 from src.logic.layer_colors import layer_color
 from src.logic.layouts import LayoutKey
-from src.logic.yaml_config import YAML_Config
+from src.logic.yaml_config import YAML_Config, layer_target
+
+_KEY_TIPS = {
+    '': 'Gray: pressed alone, this key keeps its original action. Click to remap.',
+    'single': 'Gold: sends one key.',
+    'multi': 'Brown: sends a sequence of keys in order.',
+    'osm': 'Blue: hold for modifiers, or tap to apply them to the next key only.',
+    'shell': 'Magenta: runs a shell command.',
+    'conditional': 'Orange IF: switches a condition variable on or off.',
+}
 
 
-@lru_cache
-def simultaneous_color(key_string):
-    """A stable random color for one chord's outline."""
-    rng = random.Random(key_string)
-    return (rng.randint(100, 255), rng.randint(100, 255), rng.randint(100, 255), 255)
+def key_tip(
+    key_type: str, data: object, chord: bool, condition: bool, source: int,
+) -> str:
+    tip = _KEY_TIPS.get(key_type, 'Click to edit this mapping.')
+    target = layer_target(key_type, data)
+    if target is not None:
+        layer = 'Default' if target == 0 else f'Layer {target}'
+        tap = str(data).partition('|')[2]
+        output = 'the key in parentheses' if tap else 'the original key'
+        hold = (f'Hold for {layer}. Release to turn it off.' if target > source
+                else f'Holding cannot switch to {layer}. Only higher layers take priority.')
+        if key_type == 'layer|MO':
+            tip = f'MO: {hold}'
+        elif key_type == 'layer|LT':
+            tip = f'LT: {hold} '
+            if is_one_shot_tap(tap.split(' + ')):
+                tip += 'Tap to apply the modifiers to the next key only.'
+            else:
+                tip += f'Tap alone to send {output}.'
+        elif key_type == 'layer|TO':
+            tip = (f'TO: tap alone to switch to {layer} until another TO. '
+                   f'Also sends {output}.')
+        tip += ' The fill matches the destination tab.'
+    if key_type in ('single', 'osm') and any(
+        code in modification_keys for code in str(data).split(' + ')
+    ):
+        tip += ('\nCorners: blue = Shift, yellow = Control, green = Option, '
+                'purple = Command.')
+    if chord:
+        tip += ('\nMatching outlines mark a chord. Press those keys together, '
+                'or click while highlighted to edit the chord.')
+    if condition:
+        tip += '\nOrange ?: this mapping only works when its condition is on.'
+    return tip
+
+
+# Chord outlines: saturated colors that stand out on the grey background and
+# the light grey keys, in an order that keeps neighbours far apart.
+CHORD_COLORS = (
+    (255, 40, 40, 255),    # red
+    (0, 220, 255, 255),    # cyan
+    (255, 150, 0, 255),    # orange
+    (40, 230, 40, 255),    # green
+    (255, 0, 220, 255),    # magenta
+    (80, 130, 255, 255),   # blue
+    (180, 70, 255, 255),   # violet
+    (255, 240, 0, 255),    # yellow: last, it's the faintest on a light key
+)
+
+
+def simultaneous_color(index: int) -> tuple[int, int, int, int]:
+    """The outline color for the layer's index-th chord, in file order, so
+    chords on the same layer get different colors and adding one doesn't
+    recolor the others."""
+    return CHORD_COLORS[index % len(CHORD_COLORS)]
 
 
 class KeyView:
@@ -34,6 +97,7 @@ class KeyView:
         self.key_color = ray.LIGHTGRAY
         self.is_hover = False
         self.sim_keys: defaultdict[str, list[str]] = defaultdict(list)
+        self.chord_index: dict[str, int] = {}
 
         self.layer = layer
         self.current_key = current_key
@@ -102,17 +166,18 @@ class KeyView:
 
     def update_sim_outline_data(self):
         self.sim_keys = defaultdict(list)
-        for key in YAML_Config().all_simultaneous_overrides(self.layer[0]):
-            keys = key.split(',')
-            for k in keys:
+        self.chord_index: dict[str, int] = {}
+        for index, key in enumerate(YAML_Config().all_simultaneous_overrides(self.layer[0])):
+            self.chord_index[key] = index
+            for k in key.split(','):
                 self.sim_keys[k].append(key)
 
     def draw_sim_outlines(self):
         if self.kb_key in self.sim_keys:
             start_row, start_col, start_width, start_height = self.row, self.col, self.width, self.height
-            for i in range(len(self.sim_keys[self.kb_key])):
+            for chord in self.sim_keys[self.kb_key]:
                 rec = ray.Rectangle(start_col, start_row, start_width, start_height)
-                ray.draw_rectangle_lines_ex(rec, 2, simultaneous_color(self.sim_keys[self.kb_key][i]))
+                ray.draw_rectangle_lines_ex(rec, 2, simultaneous_color(self.chord_index[chord]))
                 start_row -= 2
                 start_col -= 2
                 start_width += 4
@@ -142,6 +207,11 @@ class KeyView:
 
                 GlobalState().highlighted_frame_start = GlobalState().frame
             self.is_hover = True
+            tooltip.hover(
+                key_tip(key_type, override[1], bool(self.sim_keys[self.kb_key]),
+                        bool(if_variable), self.layer[0]),
+                bounds=(row, row + self.key_height),
+            )
 
         def click_callback():
             GlobalState().input_focus = 'edit_view'

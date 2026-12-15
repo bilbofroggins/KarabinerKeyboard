@@ -7,6 +7,10 @@ class ClickHandler:
     stack = []
 
     @staticmethod
+    def block_underlay() -> None:
+        ClickHandler.stack.clear()
+
+    @staticmethod
     def append(callback, args):
         ClickHandler.stack.append((callback, args))
 

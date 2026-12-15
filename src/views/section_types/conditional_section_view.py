@@ -15,15 +15,18 @@ class ConditionalSectionView(BaseView):
         self.variable_input = TextInput()
         self.mode = 'get'  # 'get' or 'toggle'
 
-    def key_is_bound(self) -> bool:
+    def draft(self) -> tuple[str, str]:
+        return self.mode, self.variable_input.get_text()
+
+    def can_add_condition(self) -> bool:
         layer, key = self.current_key[0].split(':')
-        return bool(YAML_Config().key_type(layer, key))
+        return YAML_Config().key_type(layer, key) not in ('', 'conditional')
 
     def can_submit(self) -> bool:
         if not self.variable_input.get_text().strip():
             return False
         # 'Get' adds a condition to what the key already does.
-        return self.mode == 'toggle' or self.key_is_bound()
+        return self.mode == 'toggle' or self.can_add_condition()
 
     def remove_condition(self):
         layer, key = self.current_key[0].split(':')
@@ -46,7 +49,7 @@ class ConditionalSectionView(BaseView):
 
         self.reset_current_key_callback()
 
-    def draw_section(self, row, col):
+    def draw_section(self, row: int, col: int) -> int:
         row += config.small_padding
 
         # Variable name input
@@ -73,20 +76,26 @@ class ConditionalSectionView(BaseView):
 
         row += config.font_size + config.generic_padding
 
-        if self.mode == 'get' and not self.key_is_bound():
-            hint = "Get needs a key that does something. Set that up in another tab first."
-            DrawingHelper.draw_unicode_plus_text(hint, row, col, config.small_font_size, config.hint_color)
-            row += config.small_font_size + config.generic_padding
+        layer, key = self.current_key[0].split(':')
+        has_condition = YAML_Config().get_if_variable(layer, key) is not None
+        hint = ""
+        if self.mode == 'get' and not self.can_add_condition():
+            hint = "Get needs a non-toggle binding. Set one up in another tab first."
+        elif self.mode == 'toggle' and has_condition:
+            hint = "Confirming Toggle replaces this key's Get condition."
+        if hint:
+            ray.draw_text(hint, col, row, config.small_font_size, config.hint_color)
+            row += config.small_font_size + config.small_padding
 
         width = DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [],
                                      enabled=self.can_submit())
 
-        layer, key = self.current_key[0].split(':')
-        if YAML_Config().get_if_variable(layer, key) is not None:
+        if has_condition:
             DrawingHelper.clickable_link(
                 "Remove condition", row + config.small_padding,
                 col + width + config.generic_padding, config.font_size, ray.MAROON,
                 self.remove_condition, [])
+        return row + config.font_size + 2 * config.small_padding
 
     def reset_values(self):
         """Clear inputs."""

@@ -8,6 +8,7 @@ import pyray as ray
 import yaml
 
 from src.components.drawing_helper import DrawingHelper
+from src.components.scroll import ListScroll
 from src.components.text_input import TextInput
 from src.config import config
 from src.logic.keyboards import keyboard_manager
@@ -58,6 +59,7 @@ class LayoutPicker:
     def __init__(self, on_choose: Callable[[str], None] | None = None) -> None:
         self.selected_id = DEFAULT_LAYOUT_ID
         self.on_choose = on_choose  # called when the user clicks a layout
+        self.scroll = ListScroll()
 
     def choose(self, layout_id: str) -> None:
         self.selected_id = layout_id
@@ -69,6 +71,8 @@ class LayoutPicker:
 
     def draw_row(self, layout: Layout, row: int, col: int) -> None:
         label = layout.name if layout.source == 'builtin' else layout.name + ' (custom)'
+        label = fit_text(label, PICKER_LIST_WIDTH - 2 * config.small_padding,
+                         config.small_font_size)
         is_selected = layout.id == self.selected_id
 
         def draw(r, c, hovered=False):
@@ -94,13 +98,13 @@ class LayoutPicker:
             self.selected_id = layouts[0].id
 
         list_row = row
-        visible_rows = max(1, height // PICKER_ROW_HEIGHT)
-        for layout in layouts[:visible_rows]:
-            self.draw_row(layout, list_row, col)
+        visible = self.scroll.draw(
+            [layout.id for layout in layouts], self.selected_id, col, row,
+            PICKER_LIST_WIDTH, height, PICKER_ROW_HEIGHT,
+        )
+        for index in visible:
+            self.draw_row(layouts[index], list_row, col)
             list_row += PICKER_ROW_HEIGHT
-        if len(layouts) > visible_rows:
-            ray.draw_text(f"+{len(layouts) - visible_rows} more (rename files to sort)",
-                          col, list_row, config.small_font_size, ray.DARKGRAY)
 
         layout = self.selected_layout()
         if layout is not None:
@@ -301,12 +305,12 @@ class KeyboardSettingsView(BaseView):
         if status == 'changed':
             col += DrawingHelper.draw_unicode_plus_text(
                 ACTIVE_MARK, row + 1, col, config.small_font_size, config.unmerged_color) + config.small_padding
-            text = "Active, with changes not merged yet. Press 'Merge changes' while editing it."
+            text = "Last merged keyboard. Press 'Merge' to apply your changes."
             color = config.hint_color
         elif status != 'not_active':
             col += DrawingHelper.draw_unicode_plus_text(
                 ACTIVE_MARK, row + 1, col, config.small_font_size, ray.DARKGREEN) + config.small_padding
-            text, color = "Active: this keyboard's rules are in Karabiner", ray.DARKGREEN
+            text, color = "Last merged keyboard. Press 'Merge' to apply it again.", ray.DARKGREEN
         else:
             text, color = "Not active. Press 'Use this keyboard' while editing it to make it active.", ray.DARKGRAY
         ray.draw_text(text, col, row, config.small_font_size, color)

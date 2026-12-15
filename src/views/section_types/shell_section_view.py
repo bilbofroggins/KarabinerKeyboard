@@ -15,6 +15,12 @@ class ShellSectionView(BaseView):
         self.reset_current_key_callback = reset_current_key_callback
         self.current_key = current_key
 
+    def draft(self) -> str:
+        return self.text_input.get_text()
+
+    def can_submit(self) -> bool:
+        return bool(self.draft().strip())
+
     def submit(self):
         """Save the shell command to the YAML config."""
         command = self.text_input.get_text().strip()
@@ -27,7 +33,7 @@ class ShellSectionView(BaseView):
             )
             self.reset_current_key_callback()
 
-    def draw_section(self, row, col):
+    def draw_section(self, row: int, col: int) -> int:
         row += config.small_padding
 
         # Draw label
@@ -45,7 +51,8 @@ class ShellSectionView(BaseView):
 
         # Draw confirm button
         DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [],
-                             enabled=bool(self.text_input.get_text().strip()))
+                             enabled=self.can_submit())
+        return row + config.font_size + 2 * config.small_padding
 
     def reset_values(self):
         """Clear the text input."""

@@ -6,6 +6,7 @@ import pyray as ray
 
 from src.components.drawing_helper import DrawingHelper
 from src.config import config
+from src.panels.click_handler import ClickHandler
 
 Link = tuple[str, Callable[[], None]]
 
@@ -78,6 +79,10 @@ def draw_banner(banner: Banner, left_limit: int, bottom: int, right: int) -> int
     top = bottom - height
     left = max(left_limit, right - text_width - pad * 2)
     ray.draw_rectangle(left, top, right - left, bottom - top, ray.BLUE)
+    mouse = ray.get_mouse_position()
+    if DrawingHelper.is_mouse_over(mouse.x, mouse.y, left, top, right - left, height):
+        # Discard covered controls before registering this banner's own links.
+        ClickHandler.block_underlay()
 
     row = top + pad
     ray.draw_text(banner.title, left + pad, row, size, color)

@@ -116,6 +116,25 @@ DISPLAY_LABELS = {
     'keypad_period': '.',
     'keypad_comma': ',',
     'keypad_equal_sign': '=',
+    # Keys that can only be picked by name (src/logic/output_keys.py)
+    'play_or_pause': 'play',
+    'rewind': 'prev',
+    'fastforward': 'next',
+    'mute': 'mute',
+    'volume_decrement': 'vol-',
+    'volume_increment': 'vol+',
+    'display_brightness_decrement': 'bri-',
+    'display_brightness_increment': 'bri+',
+    'illumination_decrement': 'kbl-',
+    'illumination_increment': 'kbl+',
+    'mission_control': 'mctl',
+    'launchpad': 'lpad',
+    'japanese_eisuu': 'eisu',
+    'japanese_kana': 'kana',
+    'international1': 'ro',
+    'international3': 'yen',
+    'application': 'menu',
+    'vk_none': 'none',
 }
 for _digit in '0123456789':
     DISPLAY_LABELS['keypad_' + _digit] = _digit

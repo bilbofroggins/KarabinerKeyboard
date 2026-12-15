@@ -1,8 +1,13 @@
+from collections.abc import Callable
+
 import pyray as ray
 
 from src.components.drawing_helper import DrawingHelper
+from src.components.scroll import ListScroll
 from src.config import config
+from src.logic.edit_history import Action
 from src.logic.keyboards import KeyboardInfo, keyboard_manager
+from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
 
 # Narrow enough that the Mac (ANSI) layout still draws at full size.
@@ -33,6 +38,8 @@ class ListPanel(BaseView):
         super().__init__()
         self.selected_option = "Keyboard"
         self.panel_width = SIDEBAR_WIDTH
+        self.scroll = ListScroll()
+        self.on_history: Callable[[Action], None] | None = None
 
     def show(self, option: str) -> None:
         self.base_message("close_ask_window")
@@ -110,6 +117,21 @@ class ListPanel(BaseView):
                 self.show, [option])
         return row + font_size
 
+    def draw_history(self, bottom: int) -> int:
+        if self.selected_option != "Keyboard" or not self.on_history:
+            return bottom
+        actions: list[tuple[Action, str]] = [
+            ('undo', 'Undo'), ('redo', 'Redo'), ('reset', 'Reset Session'),
+        ]
+        row = bottom - len(actions) * (ROW_HEIGHT + config.small_padding)
+        for index, (action, label) in enumerate(actions):
+            DrawingHelper.button(
+                label, False, row + index * (ROW_HEIGHT + config.small_padding),
+                config.list_padding, config.small_font_size, self.on_history, [action],
+                enabled=YAML_Config().history.available(action),
+            )
+        return row
+
     def draw(self):
         ray.draw_rectangle(0, 0, self.panel_width, config.window_height, config.lime_color)
 
@@ -119,14 +141,23 @@ class ListPanel(BaseView):
 
         manager = keyboard_manager()
         showing_keyboard = self.selected_option in ("Keyboard", "KeyboardSettings")
-        for info in manager.keyboards():
+        help_row = config.window_height - config.list_padding - config.font_size
+        bottom = self.draw_history(help_row)
+        keyboards = manager.keyboards()
+        visible = self.scroll.draw(
+            [info.id for info in keyboards], manager.selected_id, 0, row,
+            self.panel_width, bottom - row - ROW_HEIGHT, ROW_HEIGHT,
+        )
+        for index in visible:
+            info = keyboards[index]
             row = self.draw_keyboard_row(
                 info, row,
                 is_selected=showing_keyboard and info.id == manager.selected_id,
                 is_active=info.id == manager.active_id)
 
-        row += config.small_padding
-        self.draw_option("+ New", "NewKeyboard", row, NAME_FONT_SIZE)
+        # The pager occupies the next row when the keyboard list overflows.
+        if len(visible) < len(keyboards):
+            row += ROW_HEIGHT
+        self.draw_option("+ New", "NewKeyboard", row + config.small_padding, NAME_FONT_SIZE)
 
-        help_row = config.window_height - config.list_padding - config.font_size
         self.draw_option("Help", "Help", help_row, config.font_size)

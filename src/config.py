@@ -1,5 +1,6 @@
 import os
 
+
 class config:
     window_width = 960
     window_height = 540
@@ -17,7 +18,7 @@ class config:
     keyboards_dir = os.path.join(app_config_dir, 'keyboards')
     layouts_dir = os.path.join(app_config_dir, 'layouts')
     keyboard_state_location = os.path.join(app_config_dir, 'state.yaml')
-    
+
     # Colors as RGBA tuples (matching raylib's color values)
     # This avoids importing pyray at module load time
     default_text_color = (0, 0, 0, 255)        # BLACK
@@ -26,8 +27,9 @@ class config:
     disabled_color = (200, 200, 200, 255)      # LIGHTGRAY
     hint_color = (60, 60, 60, 255)             # help text; ray.GRAY is the background
     ask_save_color = (0, 121, 241, 255)        # BLUE
-    
+
     button_color = (221, 148, 224, 255)
+    secondary_button_color = (255, 255, 255, 255)  # Cancel: neutral next to the actions
     delimiter_color = (221, 148, 224, 255)
     left_mod_color = (81, 199, 77, 255)
     left_mod_kb_color = (61, 161, 57, 255)
@@ -40,7 +42,7 @@ class config:
     unmerged_color = (255, 161, 0, 255)       # ORANGE: changes not in karabiner.json yet
     scroll_speed = 4
     enabled_flag: bool | None = None
-    
+
     # Where anonymous usage statistics go (src/analytics.py); None sends nothing.
     # The Cloudflare Worker in telemetry/. Releases keep posting here, so the
     # Worker must keep accepting what they send.

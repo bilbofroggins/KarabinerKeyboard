@@ -2,6 +2,7 @@ import pyray as ray
 
 import src.panels.global_vars as g
 from src.components.drawing_helper import DrawingHelper
+from src.components.key_picker import KeyPicker
 from src.config import config
 from src.devices.key_recorder import KeyRecorder
 from src.devices.keyboard_controller import KeyboardController
@@ -19,7 +20,18 @@ class KeybindSectionView(BaseView):
         self.reset_current_key_callback = reset_current_key_callback
         self.current_key = current_key
         self.trail = []
+        self._waiting_at: tuple[int, int] | None = None
         self.recorder = KeyRecorder()
+        self.picker = KeyPicker(self.state_append)
+
+    def state_append(self, step: list[str]) -> None:
+        self.state.append(step)
+
+    def draft(self) -> tuple[tuple[str, ...], ...]:
+        return tuple(tuple(step) for step in self.state)
+
+    def can_submit(self) -> bool:
+        return bool(self.state)
 
     def submit(self):
         if not self.state:
@@ -71,12 +83,16 @@ class KeybindSectionView(BaseView):
                 DrawingHelper.make_transparent(ray.MAROON, (len(self.trail) - i) * 6)
             )
     def add_keys_held_down(self):
-        if GlobalState().input_focus == 'edit_view':
+        # While the picker is open, typing goes to its search box.
+        if GlobalState().input_focus == 'edit_view' and not self.picker.is_open:
             self.state.extend(KeyboardController.record(self.recorder))
         else:
             self.recorder.reset()
 
-    def draw_section(self, row, col):
+    def draw_section(self, row: int, col: int) -> int:
+        start = col
+        right = config.window_width - config.generic_padding
+        step_height = config.font_size + 2 * config.small_padding
         row += config.small_padding
         row_under = row + config.font_size
 
@@ -89,8 +105,13 @@ class KeybindSectionView(BaseView):
             del self.state[index]
 
         for i, chord in enumerate(self.state):
-            chord_text = ''.join([display_label(key) for key in chord])
+            # Labels as units, so 'esc' or 'vol+' isn't spread out letter by letter.
+            chord_text = [display_label(key) for key in chord]
             width = DrawingHelper.measure_unicode_plus_text(chord_text, config.font_size, 1)
+            if col > start and col + width > right:
+                row += step_height
+                row_under += step_height
+                col = start
             DrawingHelper.generic_clickable(row, col, width, config.font_size, draw_chord, hover_chord, click_chord, [i], [chord_text, width])
             ray.draw_line_ex(ray.Vector2(col, row_under),
                              ray.Vector2(col + width, row_under), 2,
@@ -98,16 +119,33 @@ class KeybindSectionView(BaseView):
             col += width + config.small_padding*2
 
         self.add_keys_held_down()
-        self.draw_waiting_animation(row, col, config.font_size, row_under - row)
+        reserve = (config.font_size + config.generic_padding
+                   + ray.measure_text("Confirm", config.font_size) + 2 * config.small_padding
+                   + config.generic_padding + 110)  # "Pick a key…"
+        if col + reserve > right:
+            row += step_height
+            row_under += step_height
+            col = start
+        if self._waiting_at != (row, col):
+            self.trail.clear()
+            self._waiting_at = row, col
+        if self.picker.is_open:
+            self.trail.clear()  # not recording
+        else:
+            self.draw_waiting_animation(row, col, config.font_size, row_under - row)
         col += config.font_size + config.generic_padding
 
         row -= config.small_padding
-        DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit, [],
-                             enabled=bool(self.state))
+        col += DrawingHelper.button("Confirm", False, row, col, config.font_size, self.submit,
+                                    [], enabled=self.can_submit())
+        self.picker.draw_link(row, col + config.generic_padding)
+        return self.picker.draw(row + step_height, start)
 
     def reset_values(self):
+        self.trail.clear()
         self.state = []
         self.recorder.reset()
+        self.picker.close()
 
     def set_values(self, current_key):
         self.reset_values()

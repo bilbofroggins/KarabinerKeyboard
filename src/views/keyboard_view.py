@@ -56,9 +56,9 @@ class KeyboardView(BaseView):
                 self.layer, key, self.current_key, row, col,
                 max(1, width), max(1, height), scale))
 
-    def draw_keyboard(self, start_x, start_y, max_width=None):
+    def draw_keyboard(self, start_x, start_y, max_width=None, *, listen=True):
         """Draw the keyboard and return the row just below it."""
-        if GlobalState().input_focus == 'keyboard':
+        if listen and GlobalState().input_focus == 'keyboard':
             keys = KeyboardController.listen_to_keys()
             if keys:
                 GlobalState().input_focus = 'edit_view'

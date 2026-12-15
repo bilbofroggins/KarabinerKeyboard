@@ -19,6 +19,12 @@ class OSMSectionView(BaseView):
     def click_callback(self, mod_key):
         self.state[mod_key] = not self.state[mod_key]
 
+    def draft(self) -> tuple[str, ...]:
+        return tuple(key for key, value in self.state.items() if value)
+
+    def can_submit(self) -> bool:
+        return any(self.state.values())
+
     def submit(self):
         save_type = "osm"
         save_data = ' + '.join([self.reverse_mapping[key] for key, value in self.state.items() if value])
@@ -28,7 +34,7 @@ class OSMSectionView(BaseView):
         YAML_Config().save(self.current_key[0].split(':')[0], self.current_key[0].split(':')[1], save_type, save_data)
         self.reset_current_key_callback()
 
-    def draw_section(self, row, col):
+    def draw_section(self, row: int, col: int) -> int:
         hint = "Tap: the next key gets these modifiers. Hold: they act as normal modifiers."
         DrawingHelper.draw_unicode_plus_text(hint, row, col, config.small_font_size, config.hint_color)
         row += config.small_font_size + config.generic_padding
@@ -44,7 +50,8 @@ class OSMSectionView(BaseView):
 
         col += config.generic_padding
         DrawingHelper.button("Confirm", False, row, col, config.small_font_size, self.submit, [],
-                             enabled=any(self.state.values()))
+                             enabled=self.can_submit())
+        return row + config.small_font_size + 2 * config.small_padding
 
     def reset_values(self):
         self.state = {"Shift": False, "Opt": False, "Ctrl": False, "Cmd": False}
