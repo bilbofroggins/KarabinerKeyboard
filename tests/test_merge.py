@@ -45,6 +45,8 @@ def test_merging_a_keyboard_with_no_settings_removes_the_rule(tmp_path, monkeypa
     # Karabiner rejects the whole file if any rule has an empty manipulators list.
     assert rules == [other]
     assert keyboards.keyboard_manager().active_id == 'default'
+    # The editor shows it as merged until a key setting changes.
+    assert keyboards.keyboard_manager().merge_status('default') == 'merged'
 
 
 def test_lint_rules_reports_karabiner_errors():

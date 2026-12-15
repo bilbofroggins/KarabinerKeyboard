@@ -297,12 +297,18 @@ class KeyboardSettingsView(BaseView):
 
     def draw_status(self, row: int, col: int) -> int:
         manager = keyboard_manager()
-        if manager.active_id == self.keyboard_id:
+        status = manager.merge_status(self.keyboard_id)
+        if status == 'changed':
+            col += DrawingHelper.draw_unicode_plus_text(
+                ACTIVE_MARK, row + 1, col, config.small_font_size, config.unmerged_color) + config.small_padding
+            text = "Active, with changes not merged yet. Press 'Merge changes' while editing it."
+            color = config.hint_color
+        elif status != 'not_active':
             col += DrawingHelper.draw_unicode_plus_text(
                 ACTIVE_MARK, row + 1, col, config.small_font_size, ray.DARKGREEN) + config.small_padding
             text, color = "Active: this keyboard's rules are in Karabiner", ray.DARKGREEN
         else:
-            text, color = "Not active. Press 'Merge to Config' while editing it to make it active.", ray.DARKGRAY
+            text, color = "Not active. Press 'Use this keyboard' while editing it to make it active.", ray.DARKGRAY
         ray.draw_text(text, col, row, config.small_font_size, color)
         return row + config.small_font_size + config.generic_padding
 

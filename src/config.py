@@ -37,6 +37,7 @@ class config:
     lime_color = (151, 186, 153, 255)
     active_tab_color = (122, 41, 136, 255)
     ask_highlight_color = (180, 151, 186, 255)
+    unmerged_color = (255, 161, 0, 255)       # ORANGE: changes not in karabiner.json yet
     scroll_speed = 4
     enabled_flag: bool | None = None
     

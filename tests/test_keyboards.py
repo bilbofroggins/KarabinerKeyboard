@@ -300,3 +300,66 @@ def test_saving_keeps_the_file_mode_and_leaves_no_temp_file(base_dir):
     YAML_Config().save(0, 'a', 'single', 'b')
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert sorted(os.listdir(path.parent)) == ['default.yaml']
+
+
+def _merged(manager):
+    """What merge_into_karabiner_config records after a merge."""
+    manager.set_active(manager.selected_id, keyboards.layers_fingerprint(YAML_Config().data))
+
+
+def test_merge_status_follows_edits_since_the_merge(base_dir):
+    manager = keyboards.keyboard_manager()
+    assert manager.merge_status('default') == 'not_active'
+    _merged(manager)
+    assert manager.merge_status('default') == 'merged'
+
+    YAML_Config().save(0, 'a', 'single', 'b')
+    assert manager.merge_status('default') == 'changed'
+    YAML_Config().save(0, 'a', None, None)  # undone by hand: as merged again
+    assert manager.merge_status('default') == 'merged'
+
+    # Name and layout aren't part of the rule.
+    manager.update('default', name='Renamed', layout='mac-full-keypad')
+    assert manager.merge_status('default') == 'merged'
+
+    YAML_Config().save(0, 'a', 'single', 'b')
+    # Remembered across launches.
+    reopened = KeyboardManager(str(base_dir))
+    assert reopened.merge_status('default') == 'changed'
+
+
+def test_merge_status_of_the_active_keyboard_while_another_is_open(base_dir):
+    manager = keyboards.keyboard_manager()
+    # A file with an old key name: the editor renames it on load but only
+    # saves on the next edit, so the file still differs from what was merged.
+    path = base_dir / 'keyboards' / 'default.yaml'
+    path.write_text(yaml.safe_dump({'name': 'Default', 'layout': 'mac-ansi', 'layers': {
+        0: {'keypad_divide': {'type': 'single', 'data': 'b'}}}}))
+    YAML_Config().load(str(path))
+    assert 'keypad_slash' in YAML_Config().data['layers'][0]
+    _merged(manager)
+    assert 'keypad_divide' in path.read_text()
+    other = manager.create('Other', 'mac-ansi')
+    manager.select(other)
+    assert manager.merge_status(other) == 'not_active'
+    assert manager.merge_status('default') == 'merged'
+
+    path.write_text(path.read_text().replace("data: b", "data: c"))
+    assert manager.merge_status('default') == 'changed'
+
+
+def test_merge_status_unknown_before_fingerprints_were_kept(base_dir):
+    keyboards.keyboard_manager()
+    (base_dir / 'state.yaml').write_text(yaml.safe_dump({'selected': 'default',
+                                                         'active': 'default'}))
+    manager = KeyboardManager(str(base_dir))
+    assert manager.merge_status('default') == 'unknown'
+
+
+def test_deleting_the_active_keyboard_forgets_the_fingerprint(base_dir):
+    manager = keyboards.keyboard_manager()
+    other = manager.create('Other', 'mac-ansi')
+    _merged(manager)
+    manager.delete('default')
+    assert manager.state['merged'] is None
+    assert manager.merge_status(other) == 'not_active'

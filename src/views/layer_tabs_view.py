@@ -3,10 +3,24 @@ import pyray as ray
 from src.components.drawing_helper import DrawingHelper
 from src.config import config
 from src.logic.global_state import GlobalState
+from src.logic.keyboards import keyboard_manager
 from src.logic.layer_colors import layer_color
 from src.logic.merge_kb_config import merge_into_karabiner_config, write_enabled_flag
 from src.logic.yaml_config import YAML_Config
 from src.panels.base_panel import BaseView
+
+PAD = config.small_padding
+FONT = config.small_font_size
+TAB_GAP = PAD                    # between two tabs
+ROW_STEP = FONT + PAD * 4        # from one row of tabs to the next
+TOGGLE_FROM_RIGHT = 300          # the ON/OFF switch's distance from the right edge
+DELETE_QUESTION = "Delete?"
+YES_COLOR = (0, 228, 48, 255)    # raylib GREEN
+NO_COLOR = (230, 41, 55, 255)    # raylib RED
+
+
+def tab_label(layer: int) -> str:
+    return "Default" if layer == 0 else str(layer)
 
 
 class LayerTabsView(BaseView):
@@ -21,11 +35,10 @@ class LayerTabsView(BaseView):
 
     def draw_layer_text(self, row, col):
         text = "Layers:"
-        ray.draw_text(text, col, row, config.small_font_size, config.default_text_color)
-        col_size = ray.measure_text(text, config.small_font_size)
-        return (row + config.small_font_size, col + col_size)
+        ray.draw_text(text, col, row, FONT, config.default_text_color)
+        return col + ray.measure_text(text, FONT)
 
-    def click_callback(self, layer):
+    def select_layer(self, layer):
         self.current_layer[0] = layer
         self.confirming_delete = None
 
@@ -74,93 +87,123 @@ class LayerTabsView(BaseView):
         removed = YAML_Config().delete_layer(layer)
         self.on_layer_deleted(layer, removed)
 
-    def draw_delete_question(self, layer, row, col):
-        """Draw 'Delete Layer N? Yes No' in place of the layer's tab. Yes
-        also deletes the keys that switch to the layer."""
-        question = f"Delete Layer {layer}?"
-        size = config.small_font_size
-        gap = config.small_padding * 2
-        width = (ray.measure_text(question, size) + gap
-                 + DrawingHelper.measure_unicode_plus_text("Yes", size) + gap
-                 + DrawingHelper.measure_unicode_plus_text("No", size))
-        ray.draw_rectangle(col - config.small_padding, row - config.small_padding,
-                           width + config.small_padding * 2, size + config.small_padding * 2,
-                           config.error_color)
-        ray.draw_text(question, col, row, size, ray.WHITE)
-        col += ray.measure_text(question, size) + gap
-        col += DrawingHelper.clickable_link("Yes", row, col, size, ray.WHITE,
-                                            self.delete_layer, [layer]) + gap
-        col += DrawingHelper.clickable_link("No", row, col, size, ray.WHITE,
-                                            self.cancel_delete, [])
-        return (row + size, col)
+    def ask_to_delete(self, layer):
+        self.confirming_delete = layer
 
     def cancel_delete(self):
         self.confirming_delete = None
 
-    def draw_tab(self, layer_name, row, col, bg_color, current_layer = None):
-        def click_callback(layer):
-            self.confirming_delete = layer
+    # ---- tabs ----------------------------------------------------------------
+    # Each tab is a box FONT + 2*PAD high whose top-left corner is
+    # (x, row - PAD); its label is drawn at (x + PAD, row). The open layer's
+    # tab has a frame PAD wider on every side.
 
-        layer = 0 if layer_name == "Default" else int(layer_name.split("Layer ")[1])
-        text_width = ray.measure_text(layer_name, config.small_font_size)
-        additional_close_width = config.small_padding*2 + config.small_font_size if layer > 0 else 0
-        end_col = col + text_width + config.small_padding + additional_close_width
+    @staticmethod
+    def _label_width(layer):
+        # At least FONT wide, so a one-digit tab is still easy to click.
+        return max(FONT, ray.measure_text(tab_label(layer), FONT))
 
-        if current_layer == layer:
-            ray.draw_rectangle(col - config.small_padding*2, row - config.small_padding*2,
-                               text_width + config.small_padding * 4 + additional_close_width,
-                               config.small_font_size + config.small_padding * 4,
+    @staticmethod
+    def _close_width(layer):
+        return PAD * 2 + FONT if layer > 0 else 0
+
+    def tab_width(self, layer):
+        if layer == self.confirming_delete:
+            return self._question_width()
+        return PAD + self._label_width(layer) + PAD + self._close_width(layer)
+
+    @staticmethod
+    def _answer_width(text):
+        return ray.measure_text(text, FONT) + PAD * 2
+
+    def _question_width(self):
+        return (PAD + ray.measure_text(DELETE_QUESTION, FONT) + PAD * 2
+                + self._answer_width("Yes") + PAD + self._answer_width("No") + PAD)
+
+    def _draw_frame_if_open(self, layer, row, x, width):
+        if layer == self.current_layer[0]:
+            ray.draw_rectangle(x - PAD, row - PAD * 2, width + PAD * 2, FONT + PAD * 4,
                                config.error_color)
 
-        ray.draw_rectangle(col - config.small_padding, row - config.small_padding,
-                           text_width + config.small_padding*2 + additional_close_width, config.small_font_size + config.small_padding*2,
-                           bg_color)
-        ray.draw_text(layer_name, col, row, config.small_font_size,
-                         config.default_text_color)
+    def draw_tab(self, layer, row, x):
+        width = self.tab_width(layer)
+        label = tab_label(layer)
+        label_area = PAD + self._label_width(layer) + PAD
+
+        def draw(background):
+            def callback(row, col):
+                self._draw_frame_if_open(layer, row, x, width)
+                ray.draw_rectangle(x, row - PAD, width, FONT + PAD * 2, background)
+                text_x = x + PAD + (self._label_width(layer) - ray.measure_text(label, FONT)) // 2
+                ray.draw_text(label, text_x, row, FONT, config.default_text_color)
+            return callback
+
+        DrawingHelper.generic_clickable(
+            row - PAD, x, label_area, FONT + PAD * 2,
+            lambda r, c: draw(layer_color(layer))(row, x),
+            lambda r, c: draw(config.error_color)(row, x),
+            self.select_layer, [layer])
 
         if layer > 0:
-            DrawingHelper.clickable_link(
-                "x",
-                row, end_col - config.small_font_size,
-                config.small_font_size, ray.MAROON,
-                click_callback, [layer]
-            )
-        return (row + config.small_font_size, end_col)
+            DrawingHelper.clickable_link("x", row, x + width - FONT, FONT, ray.MAROON,
+                                         self.ask_to_delete, [layer])
 
-    def draw_callback(self, row, col, layer, current_layer):
-        layer_name = "Layer " + str(layer) if layer > 0 else "Default"
-        color = layer_color(layer)
+    def _draw_answer(self, text, row, x, color, text_color, callback, args):
+        """A small Yes/No button inside the question; returns its width."""
+        width = self._answer_width(text)
+        top = row - PAD + 2
+        height = FONT + PAD * 2 - 4
 
-        return self.draw_tab(layer_name, row, col, color, current_layer)
+        def draw(background):
+            ray.draw_rectangle(x, top, width, height, background)
+            ray.draw_text(text, x + PAD, row, FONT, text_color)
 
-    def hover_callback(self, row, col, layer, current_layer):
-        layer_name = "Layer " + str(layer) if layer > 0 else "Default"
-        return self.draw_tab(layer_name, row, col, config.error_color)
+        DrawingHelper.generic_clickable(
+            top, x, width, height,
+            lambda r, c: draw(color),
+            lambda r, c: draw(DrawingHelper.brighten(color, 60)),
+            callback, args)
+        return width
+
+    def draw_delete_question(self, layer, row, x):
+        """Draw 'Delete? Yes No' in place of the layer's tab. Yes also
+        deletes the keys that switch to the layer."""
+        width = self._question_width()
+        self._draw_frame_if_open(layer, row, x, width)
+        ray.draw_rectangle(x, row - PAD, width, FONT + PAD * 2, layer_color(layer))
+        col = x + PAD
+        ray.draw_text(DELETE_QUESTION, col, row, FONT, config.default_text_color)
+        col += ray.measure_text(DELETE_QUESTION, FONT) + PAD * 2
+        col += self._draw_answer("Yes", row, col, YES_COLOR, config.default_text_color,
+                                 self.delete_layer, [layer]) + PAD
+        self._draw_answer("No", row, col, NO_COLOR, ray.WHITE, self.cancel_delete, [])
 
     def draw_tabs(self, row, col):
-        last_row, last_col = self.draw_layer_text(row, col)
+        """Draw the layer tabs, the ON/OFF switch and the Merge button.
+        Tabs that don't fit before the switch go on further rows. Returns
+        the row just below the last row of tabs."""
+        top_row = row
+        # Room for the open tab's frame after "Layers:"
+        first_x = self.draw_layer_text(row, col) + PAD * 2
+        right_limit = config.window_width - TOGGLE_FROM_RIGHT - config.generic_padding
 
+        x = first_x
         for layer in YAML_Config().layers():
+            width = self.tab_width(layer)
+            if x > first_x and x + width + PAD > right_limit:
+                row += ROW_STEP
+                x = first_x
             if layer == self.confirming_delete:
-                _, last_col = self.draw_delete_question(layer, row, last_col + config.small_padding*2)
-                continue
-            layer_name = "Layer " + str(layer) if layer > 0 else "Default"
-            width = ray.measure_text(layer_name, config.small_font_size)
-            result = DrawingHelper.generic_clickable(
-                row, last_col + config.small_padding*2,
-                width, config.small_font_size,
-                self.draw_callback, self.hover_callback, self.click_callback,
-                [layer], [layer, self.current_layer[0]]
-            )
-            if result is not None:  # draw_tab always returns (row, end_col)
-                last_col = result[1]
+                self.draw_delete_question(layer, row, x)
+            else:
+                self.draw_tab(layer, row, x)
+            x += width + TAB_GAP
 
-        self.draw_on_off_toggle(row - config.small_padding, config.window_width - 300)
+        self.draw_on_off_toggle(top_row - PAD, config.window_width - TOGGLE_FROM_RIGHT)
+        self.draw_merge_button(top_row - PAD, config.window_width)
+        return row + FONT
 
-        # Merge button with success feedback
-        self.draw_merge_button(row - config.small_padding, config.window_width)
-
-        return last_row
+    # ---- merge button ----------------------------------------------------------
 
     def merge_button_callback(self):
         """Wrapper for merge that tracks success/failure state."""
@@ -182,23 +225,28 @@ class LayerTabsView(BaseView):
             return None
         return self.merge_feedback_state
 
+    def merge_button_look(self):
+        """The Merge button's text and colour: the result of the last click
+        for 2 seconds, then whether the open keyboard is what was merged."""
+        feedback_state = self.get_merge_feedback_state()
+        if feedback_state == 'success':
+            return "Merged Successfully!", ray.GREEN
+        if feedback_state == 'failure':
+            return "Not merged", ray.RED
+        manager = keyboard_manager()
+        status = manager.merge_status(manager.selected_id)
+        if status == 'not_active':
+            return "Use this keyboard ->", config.unmerged_color
+        if status == 'changed':
+            return "Merge changes ->", config.unmerged_color
+        if status == 'merged':
+            return "Merged", config.disabled_color
+        return "Merge to Config ->", config.button_color  # 'unknown'
+
     def draw_merge_button(self, row, right_edge):
         """Draw merge button with success/failure feedback."""
-        feedback_state = self.get_merge_feedback_state()
-
-        # Set text and color based on state
-        if feedback_state == 'success':
-            text = "Merged Successfully!"
-            bg_color = ray.GREEN
-            hover_bg_color = DrawingHelper.brighten(ray.GREEN)
-        elif feedback_state == 'failure':
-            text = "Not merged"
-            bg_color = ray.RED
-            hover_bg_color = DrawingHelper.brighten(ray.RED)
-        else:
-            text = "Merge to Config ->"
-            bg_color = config.button_color
-            hover_bg_color = DrawingHelper.brighten(config.button_color)
+        text, bg_color = self.merge_button_look()
+        hover_bg_color = DrawingHelper.brighten(bg_color)
 
         text_width = ray.measure_text(text, config.small_font_size)
         button_width = text_width + config.small_padding * 2

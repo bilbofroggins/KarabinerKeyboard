@@ -7,9 +7,12 @@ Every keyboard is a YAML file in ~/.config/karabiner_keyboard/keyboards/:
     layers: {0: {...}, 1: {...}}
 
 state.yaml in the same parent directory records which keyboard is open in the
-editor ("selected") and which one was last merged into karabiner.json
-("active"). Only the active keyboard's rules are in Karabiner.
+editor ("selected"), which one was last merged into karabiner.json
+("active") and a fingerprint of its key settings at that merge ("merged",
+see layers_fingerprint). Only the active keyboard's rules are in Karabiner.
 """
+import hashlib
+import json
 import logging
 import os
 import re
@@ -65,6 +68,26 @@ def _write_yaml(path: str, data: object) -> None:
     except OSError as e:
         logger.error("Failed to write %s: %s", path, str(e))
         raise
+
+
+def layers_fingerprint(data: dict) -> str:
+    """A short hash of a keyboard's key settings, the part a merge puts in
+    karabiner.json. Its name and layout don't count."""
+    layers = data.get('layers', {})
+    try:
+        text = json.dumps(layers, sort_keys=True, default=str)
+    except TypeError:  # keys of mixed types can't be sorted
+        text = repr(layers)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _file_signature(path: str) -> tuple[int, int]:
+    """(mtime_ns, size), to notice that a file changed without reading it."""
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, -1)
 
 
 def new_keyboard_data(name: str, layout: str) -> dict:
@@ -236,11 +259,14 @@ class KeyboardManager:
         self.keyboards_dir = os.path.join(base_dir, 'keyboards')
         self.state_path = os.path.join(base_dir, 'state.yaml')
         self.legacy_path = os.path.join(base_dir, 'default.yaml')
-        self.state: dict[str, str | None] = {'selected': None, 'active': None}
+        self.state: dict[str, str | None] = {'selected': None, 'active': None,
+                                             'merged': None}
         # The list panel asks for every keyboard each frame. Files are only
         # re-read when they change, so a broken one is logged once, not 60
         # times a second. id -> ((mtime_ns, size), info)
         self._info_cache: dict[str, tuple[tuple[int, int], KeyboardInfo]] = {}
+        # The same for layers_fingerprint of a keyboard that isn't open.
+        self._fingerprint_cache: dict[str, tuple[tuple[int, int], str]] = {}
         self._ensure_initialized()
 
     # ---- setup -------------------------------------------------------------
@@ -254,6 +280,7 @@ class KeyboardManager:
             self.state['selected'] = ids[0]
         if self.state.get('active') not in ids:
             self.state['active'] = None
+            self.state['merged'] = None
         self._save_state()
 
     def _create_first_keyboard(self) -> None:
@@ -291,7 +318,7 @@ class KeyboardManager:
             logger.error("Failed to read %s: %s", self.state_path, str(e))
             return
         if isinstance(data, dict):
-            for key in ('selected', 'active'):
+            for key in ('selected', 'active', 'merged'):
                 value = data.get(key)
                 self.state[key] = value if isinstance(value, str) else None
 
@@ -323,11 +350,7 @@ class KeyboardManager:
         """Name and layout of a keyboard that isn't open. An unreadable file
         is listed under its file name; opening it reports the problem."""
         path = self.keyboard_path(keyboard_id)
-        try:
-            st = os.stat(path)
-            signature = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            signature = (0, -1)
+        signature = _file_signature(path)
         cached = self._info_cache.get(keyboard_id)
         if cached is not None and cached[0] == signature:
             return cached[1]
@@ -415,9 +438,49 @@ class KeyboardManager:
         from src.logic.yaml_config import YAML_Config
         YAML_Config().load(self.selected_path())
 
-    def set_active(self, keyboard_id: str | None) -> None:
+    def set_active(self, keyboard_id: str | None, fingerprint: str | None = None) -> None:
+        """Record the keyboard just merged and the layers_fingerprint of what
+        was merged."""
         self.state['active'] = keyboard_id
+        self.state['merged'] = fingerprint
         self._save_state()
+
+    def _fingerprint(self, keyboard_id: str) -> str:
+        """layers_fingerprint of a keyboard as the editor would load it."""
+        if keyboard_id == self.selected_id:
+            return layers_fingerprint(self._selected_data())
+        path = self.keyboard_path(keyboard_id)
+        signature = _file_signature(path)
+        cached = self._fingerprint_cache.get(keyboard_id)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        try:
+            data = _read_yaml(path)
+        except (OSError, yaml.YAMLError):
+            data = None  # _read_yaml logged it
+        # The same clean-up the editor does on load, so a file that hasn't
+        # been saved since (e.g. one with old key names) still matches.
+        data = normalize_keyboard_data(data, keyboard_id)
+        clean_layers(data)
+        rename_legacy_key_codes(data)
+        fingerprint = layers_fingerprint(data)
+        self._fingerprint_cache[keyboard_id] = (signature, fingerprint)
+        return fingerprint
+
+    def merge_status(self, keyboard_id: str | None) -> str:
+        """How a keyboard's key settings compare with the last merge:
+
+        'not_active' - another keyboard (or none) was merged last
+        'unknown'    - it was, but before this app kept a fingerprint
+        'changed'    - its key settings changed since
+        'merged'     - they are what was merged
+        """
+        if keyboard_id is None or keyboard_id != self.active_id:
+            return 'not_active'
+        merged = self.state.get('merged')
+        if merged is None:
+            return 'unknown'
+        return 'merged' if self._fingerprint(keyboard_id) == merged else 'changed'
 
     def update(self, keyboard_id: str, *, name: str | None = None, layout: str | None = None) -> None:
         """Rename a keyboard or change its layout. The id (file name) stays.
@@ -457,6 +520,7 @@ class KeyboardManager:
             logger.info("Keyboard file for %s was already deleted", keyboard_id)
         if self.active_id == keyboard_id:
             self.state['active'] = None
+            self.state['merged'] = None
         if self.selected_id == keyboard_id:
             remaining = [k for k in self.keyboards() if k.id != keyboard_id]
             self.select(remaining[0].id)

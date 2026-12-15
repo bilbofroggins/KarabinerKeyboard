@@ -10,7 +10,7 @@ Karabiner Keyboard is a user interface designed to simplify the customization of
 ## Instructions
 For the latest release, please check the [Releases](https://github.com/bilbofroggins/KarabinerKeyboard/releases) section of this repository. Download & extract the zip file. The app stores one yaml file per keyboard behind the scenes within ~/.config/karabiner_keyboard/keyboards that gets translated into a karabiner config rule called "KBKeyboard" underneath complex modifications.
 
-**Keyboards**: The sidebar lists your keyboards. Each one is a separate, named set of key settings, so you can keep completely different setups (for example a laptop and an external board with a keypad). Click a keyboard to edit it. "Merge to config" writes the keyboard you are editing to Karabiner and makes it the active one (marked ● in the sidebar); only one keyboard is active at a time. Use "+ New" to create a keyboard from a layout template, and the ⚙ next to the selected keyboard to rename it, change its layout or delete it (click ⚙ again, the keyboard's name or "Done" to go back to its keys).
+**Keyboards**: The sidebar lists your keyboards. Each one is a separate, named set of key settings, so you can keep completely different setups (for example a laptop and an external board with a keypad). Click a keyboard to edit it. The button in the top right writes the keyboard you are editing to Karabiner and makes it the active one (marked ● in the sidebar); only one keyboard is active at a time. It reads "Use this keyboard" on a keyboard that isn't active, "Merge changes" (orange, and the ● turns orange too) once the active keyboard has key settings Karabiner doesn't have yet, and "Merged" when they are the same. Layer tabs that don't fit on one row continue on a second. Use "+ New" to create a keyboard from a layout template, and the ⚙ next to the selected keyboard to rename it, change its layout or delete it (click ⚙ again, the keyboard's name or "Done" to go back to its keys).
 
 **Layouts**: A layout is a YAML file describing a keyboard's physical keys. The app ships with a Mac laptop layout and a full-size layout with a keypad. To add your own or use one someone shared, put the file in `~/.config/karabiner_keyboard/layouts/`; see [LAYOUTS.md](LAYOUTS.md) for the format.
 
@@ -35,7 +35,7 @@ Pick "New Layer" to send the key to a layer that doesn't exist yet; it is create
 
 Variables allow you to create modes (like vim mode, gaming mode, etc.) where certain keys only work when that mode is active, and other keys toggle the modes on/off.
 
-Then click "Merge to config" in the top right to merge it to the Karabiner-Elements config file, and you should be good to go!
+Then click the button in the top right ("Use this keyboard" or "Merge changes") to merge it to the Karabiner-Elements config file, and you should be good to go!
 
 **Note**: Configuration and logs are stored in `~/.config/karabiner_keyboard/`: `app.log` for the app and `update.log` for updates. Errors also appear in a banner in the bottom-right corner; its "Show log" link opens `app.log`.
 

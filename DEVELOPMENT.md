@@ -225,7 +225,7 @@ it after every change.
 - `delete_layer()` also deletes every key that switches to that layer
   (`keys_going_to()`). Such a key would turn on a layer variable that nothing
   turns off, and every key on the layers below only works while it is off. The
-  layer tab asks "Delete Layer N? Yes No" first.
+  layer tab asks "Delete? Yes No" first.
 - `save()` and `delete_layer()` clear the lookup caches (`types`,
   `overrides`, `simultaneous_overrides`; see Caching), which the keyboard
   reads each frame. `set_if_variable()` drops only that key's `overrides`

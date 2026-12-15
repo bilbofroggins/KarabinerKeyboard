@@ -8,7 +8,7 @@ import tempfile
 from src.config import config
 from src.logic.key_codes import canonical_key_code
 from src.logic.key_mappings import is_one_shot_tap, modification_keys
-from src.logic.keyboards import binding_label, keyboard_manager
+from src.logic.keyboards import binding_label, keyboard_manager, layers_fingerprint
 from src.logic.notices import describe_os_error, notices
 from src.logic.paths import tilde
 from src.logic.safe_write import write_text
@@ -547,6 +547,7 @@ def merge_into_karabiner_config() -> bool:
     """
     try:
         bindings = binding_manipulators(YAML_Config().data)
+        fingerprint = layers_fingerprint(YAML_Config().data)
 
         # Karabiner rejects the whole karabiner.json if one rule is invalid,
         # keeps running the old settings and opens its settings window. Check
@@ -591,5 +592,5 @@ def merge_into_karabiner_config() -> bool:
     notices.dismiss(MERGE_FAILED)
     notices.dismiss(WOULD_REJECT)
     manager = keyboard_manager()
-    manager.set_active(manager.selected_id)
+    manager.set_active(manager.selected_id, fingerprint)
     return True

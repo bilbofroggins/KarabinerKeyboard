@@ -47,6 +47,11 @@ class ListPanel(BaseView):
     def draw_keyboard_row(self, info: KeyboardInfo, row: int, is_selected: bool,
                           is_active: bool) -> int:
         col = config.list_padding
+        # The active keyboard's mark turns orange once it has key settings
+        # that haven't been merged into karabiner.json.
+        mark_color = ray.DARKGREEN
+        if is_active and keyboard_manager().merge_status(info.id) == 'changed':
+            mark_color = config.unmerged_color
         mark_width = DrawingHelper.measure_unicode_plus_text(ACTIVE_MARK, config.small_font_size)
         gear_width = DrawingHelper.measure_unicode_plus_text(SETTINGS_MARK, NAME_FONT_SIZE)
         name_col = col + mark_width + config.small_padding
@@ -61,7 +66,7 @@ class ListPanel(BaseView):
                 ray.draw_rectangle(0, row, self.panel_width, ROW_HEIGHT, background)
             if is_active:
                 DrawingHelper.draw_unicode_plus_text(
-                    ACTIVE_MARK, text_row + 1, col, config.small_font_size, ray.DARKGREEN)
+                    ACTIVE_MARK, text_row + 1, col, config.small_font_size, mark_color)
             ray.draw_text(name, name_col, text_row, NAME_FONT_SIZE, color)
 
         in_settings = self.selected_option == "KeyboardSettings"
