@@ -1,3 +1,11 @@
+## Dependencies
+
+- Go through the Dependabot security alerts (GitHub: Security > Dependabot, or `gh api repos/bilbofroggins/KarabinerKeyboard/dependabot/alerts`). On 2026-12-15 there were 11 open, all for Python packages in `uv.lock`.
+  - Shipped inside the app: `certifi` 2025.10.5 (1 critical, compromised emSign intermediate CAs), `urllib3` 2.5.0 (6 high), `requests` 2.32.5 (1 medium), `idna` 3.11 (1 medium). They come in through `requests`, which the app uses for update checks, downloads and usage statistics.
+  - Build only: `setuptools` 80.9.0 (1 medium, 1 low), pulled in by PyInstaller. The built app carries only 8 metadata files from its `_vendor` folder, not its code, and both alerts are about building or installing packages.
+  - Updating means `uv lock --upgrade-package ...`, then `task check`, `task build` and `task smoke`; the fixes reach users in the next release.
+  - Dependabot only sees what's pushed, so `telemetry/package-lock.json` (npm) gets checked once it's on GitHub.
+
 ## From the code review (2026-12-12)
 
 Most urgent first. Line numbers are as of commit e68b902.
