@@ -1,0 +1,25 @@
+# Space alone always taps. A second key uses layer 1 only after the delay,
+# except tab, a layer key of layer 1, which skips it.
+name: Hold delay
+layout: mac-ansi
+layers:
+  0:
+    spacebar:
+      type: layer|LT
+      data: 1
+      hold_delay: 200
+    grave_accent_and_tilde:
+      type: layer|LT
+      data: 1|left_shift + left_alt
+      hold_delay: 150
+  1:
+    e:
+      type: single
+      data: '3'
+    tab:
+      type: layer|MO
+      data: 2
+  2:
+    h:
+      type: single
+      data: left_arrow

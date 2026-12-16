@@ -31,6 +31,7 @@ _KEY_TIPS = {
 
 def key_tip(
     key_type: str, data: object, chord: bool, condition: bool, source: int,
+    hold_delay: int = 0,
 ) -> str:
     tip = _KEY_TIPS.get(key_type, 'Click to edit this mapping.')
     target = layer_target(key_type, data)
@@ -44,10 +45,15 @@ def key_tip(
             tip = f'MO: {hold}'
         elif key_type == 'layer|LT':
             tip = f'LT: {hold} '
+            if hold_delay:
+                tip += (f'The layer starts after {hold_delay} ms. Pressing another '
+                        'key sooner or releasing this key alone counts as a tap, '
+                        'except for that layer\'s MO and LT keys, which work '
+                        'right away. ')
             if is_one_shot_tap(tap.split(' + ')):
                 tip += 'Tap to apply the modifiers to the next key only.'
             else:
-                tip += f'Tap alone to send {output}.'
+                tip += f'Tap to send {output}.'
         elif key_type == 'layer|TO':
             tip = (f'TO: tap alone to switch to {layer} until another TO. '
                    f'Also sends {output}.')
@@ -209,7 +215,8 @@ class KeyView:
             self.is_hover = True
             tooltip.hover(
                 key_tip(key_type, override[1], bool(self.sim_keys[self.kb_key]),
-                        bool(if_variable), self.layer[0]),
+                        bool(if_variable), self.layer[0],
+                        YAML_Config().get_hold_delay(self.layer[0], self.kb_key)),
                 bounds=(row, row + self.key_height),
             )
 

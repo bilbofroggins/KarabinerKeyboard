@@ -28,7 +28,8 @@ From the Keyboard panel, press the keys you want to change, or click on the key.
 
 **Layer**: Create keyboard layers with different activation modes:
 * **MO**: Hold for a higher layer. Release to leave it.
-* **LT**: Hold for a higher layer, or tap alone to send a key. An empty tap sends the original key. A modifier-only tap (e.g. ⇧) applies to the next key you press.
+* **LT**: Hold for a higher layer, or tap to send a key. An empty tap sends the original key. A modifier-only tap (e.g. ⇧) applies to the next key you press.
+  * **Hold delay** is off by default: the layer starts immediately. If your keystrokes overlap, try setting it to 200 ms on the key you type through. For example, on Space with an empty tap, pressing `e` within 200 ms types a space followed by `e`, even if Space is still down. Hold Space for 200 ms first and `e` uses the layer instead, with no extra space. If you hold Space by itself, releasing it still types a space, even after the delay. The layer's own MO and LT keys skip the delay: if Tab is MO 4 on that layer, Space then Tab goes straight to layer 4, however quickly you press them, so a fast space followed by a Tab isn't possible there.
 * **TO**: Tap alone to switch layers and stay there. This also sends the original key. Add a TO key on the destination layer to return to Default. The editor warns if it can't find an unconditional route back.
 
 Pick "New Layer" to send the key to a layer that doesn't exist yet; it is created when you confirm. Deleting a layer (the x on its tab) also deletes the keys that switch to it.

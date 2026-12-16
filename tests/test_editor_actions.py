@@ -137,6 +137,39 @@ def test_discard_applies_existing_binding_not_draft(editor: ContentPanel) -> Non
     assert YAML_Config().key_overriddes(0, 'j') == ('single', 'b')
 
 
+def test_hold_delay_is_a_per_key_draft_and_round_trips(editor: ContentPanel) -> None:
+    keyboard = YAML_Config()
+    keyboard.save(0, 'j', 'layer|LT', '1|left_shift')
+    keyboard.save(0, 'spacebar', 'layer|LT', 1)
+    edit(editor)
+    layer = editor.edit_view.sections['Layer']
+    assert layer.hold_delay.value == 0
+    layer.hold_delay.value = 180
+    assert editor.edit_view.changed_tabs() == ['Layer']
+    editor.request_merge()
+    choose(editor, 'Save & Merge')
+    saved = yaml.safe_load(Path(keyboard.path).read_text())['layers'][0]
+    assert saved['j'] == {'type': 'layer|LT', 'data': '1|left_shift', 'hold_delay': 180}
+    assert 'hold_delay' not in saved['spacebar']
+    assert rules()[0]['manipulators'][0]['parameters'][
+        'basic.to_if_held_down_threshold_milliseconds'] == 180
+
+    edit(editor, '0:spacebar')
+    assert layer.hold_delay.value == 0
+    edit(editor)
+    assert layer.hold_delay.value == 180
+    assert not editor.edit_view.changed_tabs()
+    layer.hold_delay.value = 0
+    layer.submit()
+    assert 'hold_delay' not in keyboard.data['layers'][0]['j']
+    keyboard.restore('undo')
+    assert keyboard.get_hold_delay(0, 'j') == 180
+    edit(editor)
+    layer.click_layer_type_callback('MO')
+    layer.submit()
+    assert keyboard.data['layers'][0]['j'] == {'type': 'layer|MO', 'data': 1}
+
+
 def test_incomplete_hidden_draft_cannot_be_confirmed(editor: ContentPanel) -> None:
     edit(editor)
     editor.edit_view.sections['Layer'].click_layer_type_callback('LT')

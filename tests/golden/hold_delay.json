@@ -1,0 +1,450 @@
+{
+    "description": "KBKeyboard",
+    "manipulators": [
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "tab",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer0_grave_accent_and_tilde_waiting",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer0_grave_accent_and_tilde_waiting",
+                        "value": 0
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 1
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 1
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 0
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "tab",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer0_spacebar_waiting",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer0_spacebar_waiting",
+                        "value": 0
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 1
+                    }
+                },
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 1
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 0
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "grave_accent_and_tilde",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer0_grave_accent_and_tilde_waiting",
+                        "value": 1,
+                        "key_up_value": 0
+                    }
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "sticky_modifier": {
+                        "left_shift": "on"
+                    }
+                },
+                {
+                    "sticky_modifier": {
+                        "left_option": "on"
+                    },
+                    "halt": true
+                }
+            ],
+            "to_delayed_action": {
+                "to_if_canceled": [
+                    {
+                        "set_variable": {
+                            "name": "layer0_grave_accent_and_tilde_waiting",
+                            "value": 0
+                        }
+                    },
+                    {
+                        "sticky_modifier": {
+                            "left_shift": "on"
+                        },
+                        "conditions": [
+                            {
+                                "type": "variable_if",
+                                "name": "layer0_grave_accent_and_tilde_waiting",
+                                "value": 1
+                            }
+                        ]
+                    },
+                    {
+                        "sticky_modifier": {
+                            "left_option": "on"
+                        },
+                        "halt": true,
+                        "conditions": [
+                            {
+                                "type": "variable_if",
+                                "name": "layer0_grave_accent_and_tilde_waiting",
+                                "value": 1
+                            }
+                        ]
+                    }
+                ]
+            },
+            "to_if_held_down": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 1,
+                        "key_up_value": 0
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 0
+                    }
+                }
+            ],
+            "parameters": {
+                "basic.to_if_alone_timeout_milliseconds": 86400000,
+                "basic.to_if_held_down_threshold_milliseconds": 150,
+                "basic.to_delayed_action_delay_milliseconds": 150
+            }
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "spacebar",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 0
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer0_spacebar_waiting",
+                        "value": 1,
+                        "key_up_value": 0
+                    }
+                }
+            ],
+            "to_if_alone": [
+                {
+                    "key_code": "spacebar",
+                    "halt": true
+                }
+            ],
+            "to_delayed_action": {
+                "to_if_canceled": [
+                    {
+                        "set_variable": {
+                            "name": "layer0_spacebar_waiting",
+                            "value": 0
+                        }
+                    },
+                    {
+                        "key_code": "spacebar",
+                        "halt": true,
+                        "conditions": [
+                            {
+                                "type": "variable_if",
+                                "name": "layer0_spacebar_waiting",
+                                "value": 1
+                            }
+                        ]
+                    }
+                ]
+            },
+            "to_if_held_down": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 1,
+                        "key_up_value": 0
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer1",
+                        "value": 0
+                    }
+                }
+            ],
+            "parameters": {
+                "basic.to_if_alone_timeout_milliseconds": 86400000,
+                "basic.to_if_held_down_threshold_milliseconds": 200,
+                "basic.to_delayed_action_delay_milliseconds": 200
+            }
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "e",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 1
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "3",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "tab",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer1",
+                    "value": 1
+                },
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 0
+                }
+            ],
+            "to": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 1
+                    }
+                }
+            ],
+            "to_after_key_up": [
+                {
+                    "set_variable": {
+                        "name": "layer2",
+                        "value": 0
+                    }
+                }
+            ]
+        },
+        {
+            "type": "basic",
+            "from": {
+                "key_code": "h",
+                "modifiers": {
+                    "optional": [
+                        "left_shift",
+                        "left_control",
+                        "left_alt",
+                        "left_command",
+                        "right_shift",
+                        "right_control",
+                        "right_alt",
+                        "right_command",
+                        "caps_lock"
+                    ]
+                }
+            },
+            "conditions": [
+                {
+                    "type": "variable_if",
+                    "name": "layer2",
+                    "value": 1
+                }
+            ],
+            "to": [
+                {
+                    "key_code": "left_arrow",
+                    "repeat": false,
+                    "modifiers": []
+                }
+            ]
+        }
+    ]
+}

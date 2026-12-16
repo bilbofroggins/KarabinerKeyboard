@@ -15,7 +15,12 @@ from src.logic.keyboards import binding_label, keyboard_manager, layers_fingerpr
 from src.logic.notices import describe_os_error, notices
 from src.logic.paths import tilde
 from src.logic.safe_write import write_text
-from src.logic.yaml_config import YAML_Config
+from src.logic.yaml_config import (
+    MAX_HOLD_DELAY_MS,
+    YAML_Config,
+    hold_delay_ms,
+    layer_target,
+)
 
 # Constants
 KARABINER_CONFIG_PATH = config.kb_config_location
@@ -35,10 +40,9 @@ KARABINER_CLI = '/Library/Application Support/org.pqrs/Karabiner-Elements/bin/ka
 LINT_TIMEOUT_SECONDS = 10
 # sticky_modifier only knows Karabiner's names for the Option keys.
 STICKY_MODIFIER_NAMES = {'left_alt': 'left_option', 'right_alt': 'right_option'}
-# Karabiner skips to_if_alone when the key is held longer than this (default
-# 1000 ms). One-shot keys should arm however long they are held, like QMK's
-# one-shot mods, but 0 would mean never, so use a day.
-ONE_SHOT_TIMEOUT_MILLISECONDS = 24 * 60 * 60 * 1000
+# Keep a lone release eligible for a tap even after the default 1000 ms.
+# Karabiner treats 0 as never, so use a day for delayed LT and one-shot keys.
+LONG_TAP_TIMEOUT_MILLISECONDS = 24 * 60 * 60 * 1000
 
 logger = logging.getLogger(__name__)
 
@@ -111,8 +115,8 @@ def one_shot_events(modifiers: list[str]) -> list[dict[str, object]]:
     return [{"sticky_modifier": {STICKY_MODIFIER_NAMES.get(mod, mod): "on"}} for mod in modifiers]
 
 
-def one_shot_parameters() -> dict[str, object]:
-    return {"basic.to_if_alone_timeout_milliseconds": ONE_SHOT_TIMEOUT_MILLISECONDS}
+def long_tap_parameters() -> dict[str, object]:
+    return {"basic.to_if_alone_timeout_milliseconds": LONG_TAP_TIMEOUT_MILLISECONDS}
 
 
 def build_conditions(layer_num, max_layer, apps):
@@ -223,13 +227,109 @@ def _hold_caps_lock(manipulator: dict) -> None:
     """Hold each Caps Lock this manipulator sends long enough for macOS to
     notice it. In `to`, a trailing vk_none makes the hold apply rather than
     following the physical key's release, as Karabiner's docs show."""
-    for field in ('to', 'to_if_alone', 'to_if_held_down', 'to_after_key_up'):
-        events = manipulator.get(field) or []
+    delayed = manipulator.get('to_delayed_action') or {}
+    lists = {name: manipulator.get(name) for name in
+             ('to', 'to_if_alone', 'to_if_held_down', 'to_after_key_up')}
+    lists |= {name: delayed.get(name) for name in ('to_if_invoked', 'to_if_canceled')}
+    for field, events in lists.items():
+        events = events or []
         for event in events:
             if event.get('key_code') == 'caps_lock':
                 event.setdefault('hold_down_milliseconds', CAPS_LOCK_HOLD_MILLISECONDS)
         if field == 'to' and events and events[-1].get('key_code') == 'caps_lock':
             events.append({'key_code': 'vk_none'})
+
+
+def waiting_variable(layer: int, key: str) -> str:
+    """The variable that is 1 while a delayed LT key is down but its layer
+    hasn't started yet, e.g. 'layer0_spacebar_waiting'."""
+    return f"layer{layer}_{key.replace(',', '+')}_waiting"
+
+
+def _variable_if(name: str, value: int) -> dict[str, object]:
+    return {'type': 'variable_if', 'name': name, 'value': value}
+
+
+def _layer_tap(key: str, details: dict, layer_num: int) -> dict:
+    """Build the same tap action for instant and delayed LT bindings."""
+    delay = hold_delay_ms(details)
+    if delay is None:
+        raise ValueError(
+            f"hold_delay must be a whole number from 0 to {MAX_HOLD_DELAY_MS} ms"
+        )
+
+    # data is a layer number or 'number|tap key'.
+    layer, _, output = str(details['data']).partition('|')
+    target = int(layer)
+    parts = output.split(' + ') if output else []
+    one_shot = is_one_shot_tap(parts)
+    tap: list[dict[str, object]]
+    if one_shot:
+        tap = one_shot_events(parts)
+    elif parts:
+        tap = [{'key_code': parts[-1]}]
+        modifiers = [mod for mod in parts[:-1] if mod in modification_keys]
+        if modifiers:
+            tap[0]['modifiers'] = modifiers
+    else:
+        # Original key, or the first non-modifier in a chord.
+        sources = [part.strip() for part in key.split(',')]
+        original = next((k for k in sources if k not in modification_keys), sources[0])
+        tap = [{'key_code': original}]
+
+    if delay:
+        return _delayed_layer_tap(target, tap, delay, waiting_variable(layer_num, key))
+
+    actions: dict = {
+        'to': [{'set_variable': {'name': f'layer{target}', 'value': 1}}],
+        'to_after_key_up': [{'set_variable': {'name': f'layer{target}', 'value': 0}}],
+        'to_if_alone': tap,
+    }
+    if one_shot:
+        actions['parameters'] = long_tap_parameters()
+    return actions
+
+
+def _delayed_layer_tap(
+    target: int, tap: list[dict[str, object]], delay: int, waiting: str,
+) -> dict:
+    """The delay gates layer activation, not the tap on a lone release.
+
+    An early second key cancels both timers and sends the tap before that key.
+    Halt after the tap to avoid duplicates, but not on layer activation: only
+    another key should cancel the release tap. key_up_value resets the layer
+    only when this binding actually activated it.
+
+    `waiting` is 1 from the press until the layer starts (Karabiner sends the
+    key_up of `to` before to_if_held_down) or the key is released. A layer
+    key of the target layer pressed meanwhile skips the delay (see
+    _skip_delay_bindings): it sets `waiting` to 0 and turns the layer on
+    before this binding cancels, so the condition drops the canceled tap,
+    and to_after_key_up turns the layer off again. A canceled tap halts that,
+    which is fine because then nothing turned the layer on.
+    """
+    tap[-1]['halt'] = True
+    # Karabiner checks every event's conditions before sending the first, so
+    # clearing `waiting` in the same list doesn't drop the tap.
+    canceled = [
+        {'set_variable': {'name': waiting, 'value': 0}},
+        *({**copy.deepcopy(event), 'conditions': [_variable_if(waiting, 1)]}
+          for event in tap),
+    ]
+    return {
+        'to': [{'set_variable': {'name': waiting, 'value': 1, 'key_up_value': 0}}],
+        'to_if_alone': tap,
+        'to_delayed_action': {'to_if_canceled': canceled},
+        'to_if_held_down': [{
+            'set_variable': {'name': f'layer{target}', 'value': 1, 'key_up_value': 0},
+        }],
+        'to_after_key_up': [{'set_variable': {'name': f'layer{target}', 'value': 0}}],
+        'parameters': {
+            **long_tap_parameters(),
+            'basic.to_if_held_down_threshold_milliseconds': delay,
+            'basic.to_delayed_action_delay_milliseconds': delay,
+        },
+    }
 
 
 def _setting_manipulators(key, details, layer_num, max_layer) -> list[dict]:
@@ -267,53 +367,7 @@ def _setting_manipulators(key, details, layer_num, max_layer) -> list[dict]:
         })
 
     elif 'layer|LT' in key_type:  # Momentary layer with tap
-        layernum = key_data
-        tap_key_str = None
-        # Handle both old format (int) and new format (dict with layer and tap_key)
-        if isinstance(key_data, str):
-            layer_strings = key_data.split('|')
-            if len(layer_strings) > 1:
-                layernum = layer_strings[0]
-                tap_key_str = layer_strings[1]
-            else:
-                layernum = layer_strings[0]
-                tap_key_str = None
-
-        target_layer = int(layernum)
-
-        # Build the to_if_alone action
-        parameters = None
-        if tap_key_str and is_one_shot_tap(tap_key_str.split(' + ')):
-            # Modifiers only (e.g., "left_shift"): one-shot modifier
-            to_if_alone = one_shot_events(tap_key_str.split(' + '))
-            parameters = one_shot_parameters()
-        elif tap_key_str:
-            # Custom tap key specified (e.g., "left_shift + hyphen")
-            # Split into key_code and modifiers
-            tap_key_parts = tap_key_str.split(' + ')
-            tap_key_code = tap_key_parts[-1]
-            tap_modifiers = [mod for mod in tap_key_parts[:-1] if mod in modification_keys]
-            to_if_alone: list[dict[str, object]] = [{"key_code": tap_key_code}]
-            if tap_modifiers:
-                to_if_alone[0]["modifiers"] = tap_modifiers
-        else:
-            # No custom tap key, use original key
-            # Extract the actual key code from the 'from' key (may include modifiers from chord)
-            if ',' in key:
-                # For chords, use the first non-modifier key
-                key_parts = [k.strip() for k in key.split(',')]
-                actual_key = next((k for k in key_parts if k not in modification_keys), key_parts[0])
-            else:
-                actual_key = key
-            to_if_alone = [{"key_code": actual_key}]
-
-        manipulator.update({
-            "to": [{"set_variable": {"name": f"layer{target_layer}", "value": 1}}],
-            "to_after_key_up": [{"set_variable": {"name": f"layer{target_layer}", "value": 0}}],
-            "to_if_alone": to_if_alone
-        })
-        if parameters:
-            manipulator["parameters"] = parameters
+        manipulator.update(_layer_tap(key, details, layer_num))
 
     # TODO: Tap key is not supported in the UI yet but could be similar to LT
     elif 'layer|TO' in key_type:  # Toggle layer with tap
@@ -407,7 +461,7 @@ def _setting_manipulators(key, details, layer_num, max_layer) -> list[dict]:
         manipulator.update({
             "to": [to_event],
             "to_if_alone": one_shot_events(modifiers),
-            "parameters": one_shot_parameters()
+            "parameters": long_tap_parameters()
         })
 
     elif key_type == 'shell':
@@ -448,19 +502,26 @@ def _setting_manipulators(key, details, layer_num, max_layer) -> list[dict]:
     return [manipulator]
 
 
-def precedence(key: str) -> tuple[int, int, str]:
+def precedence(
+    key: str, delayed: frozenset[str] = frozenset(),
+) -> tuple[int, bool, int, bool, str]:
     """Sort key putting a layer's more specific settings first.
 
     Karabiner uses the first manipulator that matches, top to bottom. A plain
     `j` also matches while Command is held, and starts before a `j,k` chord
     can, so chords come first (bigger ones first), then shortcuts with more
-    modifiers, then single keys. The key name breaks ties, so the rule never
-    depends on the order settings happen to be stored in the file.
+    modifiers, then single keys. Key name breaks ties.
     """
     parts = [part.strip() for part in key.split(',')]
+    regular = [part for part in parts if part not in modification_keys]
     # A chord of only modifiers is one key pressed with the others held.
-    keys = max(1, sum(part not in modification_keys for part in parts))
-    return -keys, -(len(parts) - keys), key
+    keys = max(1, len(regular))
+
+    # Karabiner posts a rolling tap when it reaches the delayed LT, so put
+    # Space before unrelated remaps (even Cmd+A), but bring Cmd+Space with
+    # it so that shortcut still wins. Simultaneous chords stay first.
+    priority = keys == 1 and not delayed.isdisjoint(regular or parts)
+    return -keys, not priority, -(len(parts) - keys), key not in delayed, key
 
 
 def binding_manipulators(yaml_data: dict) -> list[tuple[str, list[dict]]]:
@@ -471,19 +532,84 @@ def binding_manipulators(yaml_data: dict) -> list[tuple[str, list[dict]]]:
     """
     layers = yaml_data['layers']
     max_layer = max((int(layer) for layer in layers), default=0)
+    # Hand-written files may number layers as text.
+    by_number = {int(layer): keys for layer, keys in layers.items()}
     result = []
     # Each layer's conditions exclude the others, so only the order within a
     # layer changes what a key does. Layers go in number order to read well.
     for layer, keys in sorted(layers.items(), key=lambda item: int(item[0])):
         layer_num = int(layer)
-        for key, details in sorted(keys.items(), key=lambda item: precedence(str(item[0]))):
+        delayed = frozenset(
+            key for key, setting in keys.items()
+            if isinstance(setting, dict) and hold_delay_ms(setting)
+        )
+        # First, so they act before the delayed key cancels (see
+        # _delayed_layer_tap) and before this layer's own setting of the key.
+        result.extend(_skip_delay_bindings(by_number, layer_num, max_layer))
+        for key, details in sorted(
+            keys.items(), key=lambda item: precedence(str(item[0]), delayed)
+        ):
             label = binding_label(layer_num, key)
-            try:
-                manipulators = _key_manipulators(key, details, layer_num, max_layer)
-            except (AttributeError, KeyError, TypeError, ValueError) as e:
-                logger.exception("Couldn't convert %s: %r", label, details)
-                raise MergeError(f"{label} can't be converted ({e}).") from e
-            result.append((label, fix_legacy_key_codes(manipulators)))
+            result.append((label, _converted(label, key, details, layer_num, max_layer)))
+    return result
+
+
+def _converted(label: str, key: str, details: dict, layer_num: int,
+               max_layer: int) -> list[dict]:
+    """_key_manipulators for a key setting, or MergeError naming it."""
+    try:
+        manipulators = _key_manipulators(key, details, layer_num, max_layer)
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        logger.exception("Couldn't convert %s: %r", label, details)
+        raise MergeError(f"{label} can't be converted ({e}).") from e
+    return fix_legacy_key_codes(manipulators)
+
+
+# Layer keys of a delayed LT's target layer that skip the delay.
+SKIP_DELAY_TYPES = ('layer|MO', 'layer|LT')
+
+
+def _skip_delay_bindings(layers: dict, layer_num: int,
+                         max_layer: int) -> list[tuple[str, list[dict]]]:
+    """Settings that let a delayed LT key on this layer go straight to
+    another layer key of its target layer.
+
+    Pressing Space (LT 2 with a delay) and then Tab (MO 4 on layer 2) before
+    the delay ends would type a space and use Tab on this layer. Instead,
+    while the delayed key is waiting, a copy of each MO and LT key of the
+    target layer works here: it ends the wait, turns the target layer on
+    and does what it does there, without its own delay. Chords aren't
+    copied. Labelled like the target layer's setting, which is what a lint
+    error in the copy would be about.
+    """
+    keys = layers[layer_num]
+    result = []
+    for key, setting in sorted(keys.items(), key=lambda item: str(item[0])):
+        if not (isinstance(setting, dict) and setting.get('type') == 'layer|LT'
+                and hold_delay_ms(setting)):
+            continue
+        target = layer_target(setting['type'], setting.get('data'))
+        if target is None or not isinstance(layers.get(target), dict):
+            continue
+        target_keys = layers[target]
+        waiting = waiting_variable(layer_num, str(key))
+        for other, details in sorted(target_keys.items(), key=lambda item: str(item[0])):
+            other = str(other)
+            if (other == key or ',' in other or not isinstance(details, dict)
+                    or details.get('type') not in SKIP_DELAY_TYPES):
+                continue
+            label = binding_label(target, other)
+            instant = {name: value for name, value in details.items()
+                       if name != 'hold_delay'}
+            manipulators = _converted(label, other, instant, layer_num, max_layer)
+            for manipulator in manipulators:
+                manipulator['conditions'].append(_variable_if(waiting, 1))
+                manipulator['to'] = [
+                    {'set_variable': {'name': waiting, 'value': 0}},
+                    {'set_variable': {'name': f'layer{target}', 'value': 1}},
+                    *manipulator.get('to', []),
+                ]
+            result.append((label, manipulators))
     return result
 
 

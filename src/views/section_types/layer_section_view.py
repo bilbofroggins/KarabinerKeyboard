@@ -4,6 +4,7 @@ import pyray as ray
 
 from src.components import tooltip
 from src.components.drawing_helper import DrawingHelper
+from src.components.slider import Slider
 from src.config import config
 from src.devices.key_recorder import KeyRecorder
 from src.devices.keyboard_controller import KeyboardController
@@ -11,7 +12,7 @@ from src.logic.global_state import GlobalState
 from src.logic.key_codes import display_label
 from src.logic.key_mappings import is_one_shot_tap
 from src.logic.layer_guidance import has_return_path
-from src.logic.yaml_config import YAML_Config, layer_target
+from src.logic.yaml_config import MAX_HOLD_DELAY_MS, YAML_Config, layer_target
 from src.panels.base_panel import BaseView
 
 
@@ -24,10 +25,10 @@ def _tip(row: int, col: int, width: int, height: int, text: str) -> None:
 class LayerSectionView(BaseView):
     def __init__(self, current_key, reset_current_key_callback):
         super().__init__()
-        self.state: dict[str, Any] = {'layer': None, 'layer_type': None, 'tap_key': None}
         self.current_key = current_key
         self.reset_current_key_callback = reset_current_key_callback
         self.recorder = KeyRecorder()
+        self.reset_values()
 
     def click_layer_callback(self, layer):
         # A new layer is only chosen here; saving the key creates it.
@@ -38,7 +39,7 @@ class LayerSectionView(BaseView):
 
     def draft(self) -> tuple:
         return (self.state['layer'], self.state['layer_type'],
-                tuple(self.state['tap_key'] or ()))
+                tuple(self.state['tap_key'] or ()), self.hold_delay.value)
 
     def can_submit(self) -> bool:
         return self.state['layer'] is not None and self.state['layer_type'] is not None
@@ -52,7 +53,9 @@ class LayerSectionView(BaseView):
             save_data = str(self.state['layer']) + '|' + ' + '.join(self.state['tap_key'])
         else:
             save_data = self.state['layer']
-        YAML_Config().save(self.current_key[0].split(':')[0], self.current_key[0].split(':')[1], save_type, save_data)
+        layer, key = self.current_key[0].split(':')
+        YAML_Config().save(layer, key, save_type, save_data,
+                           hold_delay=self.hold_delay.value)
         self.reset_current_key_callback()
 
     def draw_layers(self, row: int, col: int) -> int:
@@ -134,7 +137,35 @@ class LayerSectionView(BaseView):
              'Leave empty to send the original key on a tap. Record only modifiers '
              'to apply them to the next key instead.')
         self.add_tap_key()
-        return row + config.small_font_size + config.generic_padding
+        return row + config.small_font_size + 2 * config.small_padding
+
+    def draw_hold_delay(self, row: int, col: int) -> int:
+        size = config.small_font_size
+        pad = config.small_padding
+        height = size + 2 * pad
+        width = config.window_width - col - config.generic_padding
+        label = 'Hold delay:'
+        ray.draw_text(label, col, row + pad, size, ray.BLACK)
+        left = col + ray.measure_text(label, size) + 2 * pad
+        readout = ray.measure_text(f'{MAX_HOLD_DELAY_MS} ms', size)
+        track = min(240, width - (left - col) - readout - 2 * pad)
+        self.hold_delay.draw(row, left, track, height)
+        delay = self.hold_delay.value
+        value = f'{delay} ms' if delay else 'Off'
+        ray.draw_text(value, left + track + 2 * pad, row + pad, size, ray.BLACK)
+        row += height + pad
+
+        if delay:
+            # One line at the default window width; a second one scrolls.
+            hint = (f'Other keys use the layer after {delay} ms; its MO and LT keys '
+                    'work at once. Pressing this key alone still taps.')
+        else:
+            hint = ('The layer starts immediately. Add a delay to avoid switching '
+                    'layers when your keystrokes overlap.')
+        for line in tooltip.wrap_text(hint, width):
+            ray.draw_text(line, col, row, size, ray.BLACK)
+            row += size + pad
+        return row + pad
 
     def draw_return_warning(self, row: int, col: int, target: int) -> int:
         if has_return_path(YAML_Config().data['layers'], target, self.current_key[0]):
@@ -158,6 +189,7 @@ class LayerSectionView(BaseView):
         # Show tap key input only when LT is selected
         if self.state['layer_type'] == 'LT':
             row = self.draw_tap_key_input(row, col)
+            row = self.draw_hold_delay(row, col)
         elif self.state['layer_type'] == 'TO' and self.state['layer'] is not None:
             row = self.draw_return_warning(row, col, self.state['layer'])
 
@@ -165,14 +197,17 @@ class LayerSectionView(BaseView):
                              self.submit, [], enabled=self.can_submit())
         return row + config.small_font_size + 2 * config.small_padding
 
-    def reset_values(self):
+    def reset_values(self) -> None:
         self.state: dict[str, Any] = {'layer': None, 'layer_type': None, 'tap_key': None}
+        self.hold_delay = Slider(MAX_HOLD_DELAY_MS, step=10)
         self.recorder.reset()
 
-    def set_values(self, current_key):
+    def set_values(self, current_key: list[str]) -> None:
         self.reset_values()
-        layer_type = YAML_Config().key_type(current_key[0].split(':')[0], current_key[0].split(':')[1]).split('|')[1]
-        layer_data = YAML_Config().key_overriddes(current_key[0].split(':')[0], current_key[0].split(':')[1])[1]
+        layer, key = current_key[0].split(':')
+        layer_type = YAML_Config().key_type(layer, key).split('|')[1]
+        layer_data = YAML_Config().key_overriddes(layer, key)[1]
+        self.hold_delay.value = YAML_Config().get_hold_delay(layer, key)
         self.state['layer_type'] = layer_type
         # The layer number, or None if the file has something else there
         self.state['layer'] = layer_target('layer|' + layer_type, layer_data)

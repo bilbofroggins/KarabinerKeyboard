@@ -240,6 +240,17 @@ it after every change.
   Saving a layer key whose
   layer doesn't exist yet creates that layer, so a "New Layer" picked in the
   Layer tab appears only once the key is confirmed.
+- `layer|LT` can also have `hold_delay` in milliseconds (1–500). Missing or
+  zero means immediate activation. The slider writes in 10 ms steps. Turning
+  it off or saving a different type removes the field. Delayed LT sends the
+  tap if another key arrives before the threshold, or on a lone release even
+  after the threshold (same one-day timeout as one-shot keys). Using the
+  layer cancels the tap. The held layer variable resets on key-up. While it
+  waits (`layer<N>_<key>_waiting` is 1), the target layer's single-key MO and
+  LT keys skip the delay: `_skip_delay_bindings` puts a copy of each on the
+  delayed key's layer that ends the wait, turns the target layer on, and
+  acts as on the target layer without its own delay. The canceled tap is
+  conditional on the wait, so no tap is typed first.
 - `delete_layer()` also deletes every key that switches to that layer
   (`keys_going_to()`). Such a key would turn on a layer variable that nothing
   turns off, and every key on the layers below only works while it is off. The
@@ -414,10 +425,13 @@ cover something new, add a `.yaml` and run `task golden`.
 Karabiner uses the first manipulator that matches, so the order of the
 rule matters. `binding_manipulators` sorts each layer by `precedence`:
 chords first (bigger ones first), then shortcuts with more modifiers,
-then single keys, then by key name. The rule never depends on the order
-settings are stored in. `layers_fingerprint` hashes that generated rule,
-so a change to what the merge produces also shows the active keyboard as
-not merged.
+then single keys. A delayed LT key and its shortcuts come before unrelated
+single-key mappings so that a rolling tap precedes the next key's output.
+The skip-delay copies go before all of those, so they end the wait before
+the delayed key's manipulator cancels and sends its tap.
+Key name breaks ties. The rule never depends on the order settings are
+stored in. `layers_fingerprint` hashes that generated rule, so a change to
+what the merge produces also shows the active keyboard as not merged.
 
 `tests/test_merge.py` checks that a merge leaves everything in
 `karabiner.json` except our rule as it was, in the same order. The file

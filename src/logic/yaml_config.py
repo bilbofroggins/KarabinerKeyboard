@@ -10,6 +10,18 @@ from src.logic.safe_write import copy_aside, move_aside, write_yaml
 
 logger = logging.getLogger(__name__)
 
+MAX_HOLD_DELAY_MS = 500
+
+
+def hold_delay_ms(setting: dict) -> int | None:
+    """Zero for an instant layer, None for a malformed LT delay."""
+    if setting.get('type') != 'layer|LT':
+        return 0
+    delay = setting.get('hold_delay', 0)
+    if type(delay) is int and 0 <= delay <= MAX_HOLD_DELAY_MS:
+        return delay
+    return None
+
 
 def _read_error_reason(error: Exception) -> str:
     """A short reason a keyboard file couldn't be read, for the banner."""
@@ -235,7 +247,8 @@ class YAML_Config:
         self._finish_edit()
         return removed
 
-    def save(self, layer, key, type, data, if_variable=None):
+    def save(self, layer: int | str, key: str, type: str | None, data: object,
+             if_variable: str | None = None, *, hold_delay: int = 0) -> None:
         """Set what a key does. type None removes the key's setting.
 
         Keep the existing app list and condition, except when a toggle
@@ -248,6 +261,10 @@ class YAML_Config:
             keys.pop(key, None)
         else:
             setting = {**keys.get(key, {}), 'type': type, 'data': data}
+            if type == 'layer|LT' and hold_delay:
+                setting['hold_delay'] = hold_delay
+            else:
+                setting.pop('hold_delay', None)
             if type == 'conditional':
                 setting.pop('if', None)
             elif if_variable:
@@ -258,6 +275,11 @@ class YAML_Config:
                 layers.setdefault(target, {})
 
         self._finish_edit()
+
+    def get_hold_delay(self, layer: int | str, key: str) -> int:
+        # Keep a malformed key editable. Merge reports the invalid value.
+        setting = self.data['layers'].get(int(layer), {}).get(key, {})
+        return hold_delay_ms(setting) or 0
 
     def get_if_variable(self, layer, key):
         """Get the 'if' variable for a key, if it exists."""

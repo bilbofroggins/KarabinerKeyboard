@@ -1,4 +1,7 @@
-from src.logic.merge_kb_config import fix_legacy_key_codes
+from src.logic.merge_kb_config import (
+    LONG_TAP_TIMEOUT_MILLISECONDS,
+    fix_legacy_key_codes,
+)
 
 
 def test_fix_legacy_key_codes_rewrites_nested_key_codes():
@@ -236,7 +239,6 @@ def _manipulators(layers):
 
 
 def test_lt_tap_of_only_modifiers_is_one_shot():
-    from src.logic.merge_kb_config import ONE_SHOT_TIMEOUT_MILLISECONDS
     [manipulator] = _manipulators({
         0: {'grave_accent_and_tilde': {'type': 'layer|LT', 'data': '2|left_shift'}},
         2: {},
@@ -246,8 +248,8 @@ def test_lt_tap_of_only_modifiers_is_one_shot():
     assert manipulator['to_if_alone'] == [{'sticky_modifier': {'left_shift': 'on'}}]
     # Arms however long the key is held, not only within Karabiner's 1 s default.
     assert manipulator['parameters'] == {
-        'basic.to_if_alone_timeout_milliseconds': ONE_SHOT_TIMEOUT_MILLISECONDS}
-    assert ONE_SHOT_TIMEOUT_MILLISECONDS > 0  # 0 would never arm
+        'basic.to_if_alone_timeout_milliseconds': LONG_TAP_TIMEOUT_MILLISECONDS}
+    assert LONG_TAP_TIMEOUT_MILLISECONDS > 0  # 0 would never arm
 
 
 def test_one_shot_uses_karabiner_option_names():
@@ -275,8 +277,67 @@ def test_lt_tap_with_a_regular_key_is_unchanged():
     assert all('parameters' not in m for m in taps)
 
 
+def test_delayed_lt_still_taps_on_a_long_lone_release() -> None:
+    [m] = _manipulators({0: {'spacebar': {
+        'type': 'layer|LT', 'data': 2, 'hold_delay': 200,
+    }}, 2: {}})
+    # No immediate layer, only the mark that the key is waiting for it.
+    assert m['to'] == [{'set_variable': {
+        'name': 'layer0_spacebar_waiting', 'value': 1, 'key_up_value': 0,
+    }}]
+    assert m['parameters'] == {
+        'basic.to_if_alone_timeout_milliseconds': 24 * 60 * 60 * 1000,
+        'basic.to_if_held_down_threshold_milliseconds': 200,
+        'basic.to_delayed_action_delay_milliseconds': 200,
+    }
+    assert m['to_if_alone'] == [{'key_code': 'spacebar', 'halt': True}]
+    # The tap halts, so this only runs after a layer key skipped the delay.
+    assert m['to_after_key_up'] == [{'set_variable': {'name': 'layer2', 'value': 0}}]
+    # Don't halt on layer activation: that would suppress the lone release.
+    assert m['to_if_held_down'] == [{
+        'set_variable': {'name': 'layer2', 'value': 1, 'key_up_value': 0},
+    }]
+
+
+def test_delayed_lt_uses_the_same_tap_on_roll_and_release() -> None:
+    for data, tap in [
+        ('1|left_shift + hyphen', [{'key_code': 'hyphen', 'modifiers': ['left_shift']}]),
+        ('1|caps_lock', [{'key_code': 'caps_lock', 'hold_down_milliseconds': 200}]),
+        ('1|left_alt + right_shift', [
+            {'sticky_modifier': {'left_option': 'on'}},
+            {'sticky_modifier': {'right_shift': 'on'}},
+        ]),
+    ]:
+        [m] = _setting('tab', {'type': 'layer|LT', 'data': data, 'hold_delay': 150})
+        tap[-1]['halt'] = True
+        assert m['to_if_alone'] == tap
+        waiting = 'layer0_tab_waiting'
+        # Only while waiting: a layer key that skipped the delay ended it.
+        assert m['to_delayed_action']['to_if_canceled'] == [
+            {'set_variable': {'name': waiting, 'value': 0}},
+            *({**event, 'conditions': [
+                {'type': 'variable_if', 'name': waiting, 'value': 1},
+            ]} for event in tap),
+        ]
+        params = m['parameters']
+        timeout = params['basic.to_if_alone_timeout_milliseconds']
+        assert timeout == LONG_TAP_TIMEOUT_MILLISECONDS
+        assert params['basic.to_if_held_down_threshold_milliseconds'] == 150
+
+
+def test_lt_rejects_invalid_delays_and_zero_is_off() -> None:
+    import pytest
+
+    from src.logic.merge_kb_config import MergeError
+
+    lt = {'type': 'layer|LT', 'data': '1|left_shift'}
+    assert _setting('a', {**lt, 'hold_delay': 0}) == _setting('a', lt)
+    for delay in (-1, 501, 2.5, '200', True, None):
+        with pytest.raises(MergeError, match='Default layer, key a.*hold_delay'):
+            _setting('a', {**lt, 'hold_delay': delay})
+
+
 def test_osm_key_holds_as_modifiers_and_taps_as_one_shot():
-    from src.logic.merge_kb_config import ONE_SHOT_TIMEOUT_MILLISECONDS
     [manipulator] = _manipulators({0: {'right_shift': {'type': 'osm', 'data': 'left_shift + left_alt'}}})
     assert manipulator['to'] == [{'key_code': 'left_shift', 'modifiers': ['left_alt']}]
     assert manipulator['to_if_alone'] == [
@@ -284,7 +345,7 @@ def test_osm_key_holds_as_modifiers_and_taps_as_one_shot():
         {'sticky_modifier': {'left_option': 'on'}},
     ]
     assert manipulator['parameters'] == {
-        'basic.to_if_alone_timeout_milliseconds': ONE_SHOT_TIMEOUT_MILLISECONDS}
+        'basic.to_if_alone_timeout_milliseconds': LONG_TAP_TIMEOUT_MILLISECONDS}
 
 
 def test_osm_key_with_one_modifier_has_no_extra_modifiers():
@@ -468,6 +529,73 @@ def test_more_specific_settings_come_first():
              'a,s,d,f': single, 'j,k': single, 'left_command,left_shift,j': single}
     assert _froms(_manipulators({0: layer})) == [
         'a,s,d,f', 'j,k', 's,d', 'left_command,left_shift,j', 'left_command,j', 'j']
+
+
+def test_rolling_tap_precedes_remaps_without_shadowing_chords() -> None:
+    single = {'type': 'single', 'data': 'b'}
+    layer = {
+        'a': single, 'left_command,a': single,
+        'left_command,spacebar': single, 'j,spacebar': single,
+        'spacebar': {'type': 'layer|LT', 'data': 1, 'hold_delay': 200},
+    }
+    assert _froms(_manipulators({0: layer})) == [
+        'j,spacebar', 'left_command,spacebar', 'spacebar', 'left_command,a', 'a',
+    ]
+    assert _manipulators({0: layer}) == _manipulators({0: dict(reversed(layer.items()))})
+
+
+def test_layer_keys_of_the_target_layer_skip_the_delay() -> None:
+    mo4 = {'type': 'layer|MO', 'data': 4}
+    layers = {
+        0: {
+            'spacebar': {'type': 'layer|LT', 'data': 2, 'hold_delay': 100},
+            'tab': {'type': 'layer|LT', 'data': 3},
+            'a': {'type': 'single', 'data': 'b'},
+        },
+        2: {
+            'tab': mo4,
+            'caps_lock': {'type': 'layer|LT', 'data': '1|escape', 'hold_delay': 200},
+            # Not layer keys, a chord, the waiting key itself, a toggle.
+            'f': {'type': 'single', 'data': '1'},
+            'j,k': mo4, 'spacebar': mo4, 'g': {'type': 'layer|TO', 'data': 1},
+        },
+        1: {}, 3: {'spacebar': mo4}, 4: {},
+    }
+    rule = _manipulators(layers)
+    # The copies go first, before the delayed key and layer 0's own tab.
+    assert _froms(rule)[:5] == ['caps_lock', 'tab', 'spacebar', 'a', 'tab']
+    caps, tab = rule[:2]
+    waiting = {'type': 'variable_if', 'name': 'layer0_spacebar_waiting', 'value': 1}
+    for copy in (caps, tab):
+        assert copy['conditions'] == [
+            *({'type': 'variable_if', 'name': f'layer{n}', 'value': 0} for n in range(1, 5)),
+            waiting,
+        ]
+    assert tab['to'] == [
+        {'set_variable': {'name': 'layer0_spacebar_waiting', 'value': 0}},
+        {'set_variable': {'name': 'layer2', 'value': 1}},
+        {'set_variable': {'name': 'layer4', 'value': 1}},
+    ]
+    assert tab['to_after_key_up'] == [{'set_variable': {'name': 'layer4', 'value': 0}}]
+    # A delayed LT on the target layer starts its own layer right away.
+    assert 'to_delayed_action' not in caps
+    assert caps['to'][-1] == {'set_variable': {'name': 'layer1', 'value': 1}}
+    assert caps['to_if_alone'] == [{'key_code': 'escape'}]
+    # Only layer 0 waits for layer 2, so only it gets copies.
+    assert sum(waiting in m['conditions'] for m in rule) == 2
+    assert _manipulators(layers) == _manipulators({
+        layer: dict(reversed(keys.items())) for layer, keys in reversed(layers.items())
+    })
+
+
+def test_no_copies_without_a_delay_or_a_target_layer() -> None:
+    mo2 = {'type': 'layer|MO', 'data': 2}
+    instant = _manipulators({0: {'spacebar': {'type': 'layer|LT', 'data': 1}},
+                             1: {'tab': mo2}, 2: {}})
+    assert 'waiting' not in str(instant)
+    # Layer 1 has no settings yet.
+    [delayed] = _setting('spacebar', {'type': 'layer|LT', 'data': 1, 'hold_delay': 100})
+    assert _froms([delayed]) == ['spacebar']
 
 
 def test_rule_does_not_depend_on_the_order_settings_were_made():
