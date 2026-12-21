@@ -1,6 +1,6 @@
-# Space alone always taps. A second key uses layer 1 only after the delay,
-# except tab, a layer key of layer 1, which skips it.
-name: Hold delay
+# Legacy Space with a nonzero delay now uses release order. Tab on layer 1
+# must still reach layer 2 immediately. The other LT remains immediate.
+name: Legacy hold delay
 layout: mac-ansi
 layers:
   0:
@@ -11,7 +11,6 @@ layers:
     grave_accent_and_tilde:
       type: layer|LT
       data: 1|left_shift + left_alt
-      hold_delay: 150
   1:
     e:
       type: single

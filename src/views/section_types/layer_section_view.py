@@ -4,7 +4,6 @@ import pyray as ray
 
 from src.components import tooltip
 from src.components.drawing_helper import DrawingHelper
-from src.components.slider import Slider
 from src.config import config
 from src.devices.key_recorder import KeyRecorder
 from src.devices.keyboard_controller import KeyboardController
@@ -12,7 +11,7 @@ from src.logic.global_state import GlobalState
 from src.logic.key_codes import display_label
 from src.logic.key_mappings import is_one_shot_tap
 from src.logic.layer_guidance import has_return_path
-from src.logic.yaml_config import MAX_HOLD_DELAY_MS, YAML_Config, layer_target
+from src.logic.yaml_config import YAML_Config, layer_target
 from src.panels.base_panel import BaseView
 
 
@@ -39,7 +38,7 @@ class LayerSectionView(BaseView):
 
     def draft(self) -> tuple:
         return (self.state['layer'], self.state['layer_type'],
-                tuple(self.state['tap_key'] or ()), self.hold_delay.value)
+                tuple(self.state['tap_key'] or ()), self.release_order)
 
     def can_submit(self) -> bool:
         return self.state['layer'] is not None and self.state['layer_type'] is not None
@@ -55,7 +54,7 @@ class LayerSectionView(BaseView):
             save_data = self.state['layer']
         layer, key = self.current_key[0].split(':')
         YAML_Config().save(layer, key, save_type, save_data,
-                           hold_delay=self.hold_delay.value)
+                           release_order=self.release_order)
         self.reset_current_key_callback()
 
     def draw_layers(self, row: int, col: int) -> int:
@@ -139,29 +138,24 @@ class LayerSectionView(BaseView):
         self.add_tap_key()
         return row + config.small_font_size + 2 * config.small_padding
 
-    def draw_hold_delay(self, row: int, col: int) -> int:
+    def toggle_release_order(self) -> None:
+        self.release_order = not self.release_order
+
+    def draw_release_order(self, row: int, col: int) -> int:
         size = config.small_font_size
         pad = config.small_padding
-        height = size + 2 * pad
         width = config.window_width - col - config.generic_padding
-        label = 'Hold delay:'
-        ray.draw_text(label, col, row + pad, size, ray.BLACK)
-        left = col + ray.measure_text(label, size) + 2 * pad
-        readout = ray.measure_text(f'{MAX_HOLD_DELAY_MS} ms', size)
-        track = min(240, width - (left - col) - readout - 2 * pad)
-        self.hold_delay.draw(row, left, track, height)
-        delay = self.hold_delay.value
-        value = f'{delay} ms' if delay else 'Off'
-        ray.draw_text(value, left + track + 2 * pad, row + pad, size, ray.BLACK)
-        row += height + pad
+        label = 'Release order: On' if self.release_order else 'Release order: Off'
+        DrawingHelper.button(label, self.release_order, row, col, size,
+                             self.toggle_release_order, [])
+        row += size + 3 * pad
 
-        if delay:
-            # One line at the default window width; a second one scrolls.
-            hint = (f'Other keys use the layer after {delay} ms; its MO and LT keys '
-                    'work at once. Pressing this key alone still taps.')
+        if self.release_order:
+            hint = ('Release LT first to type normally. Release the other key first '
+                    'or press a third key to use the layer.')
         else:
-            hint = ('The layer starts immediately. Add a delay to avoid switching '
-                    'layers when your keystrokes overlap.')
+            hint = ('The layer starts immediately. Turn on release order to avoid '
+                    'switching layers when typing keys overlap.')
         for line in tooltip.wrap_text(hint, width):
             ray.draw_text(line, col, row, size, ray.BLACK)
             row += size + pad
@@ -189,7 +183,7 @@ class LayerSectionView(BaseView):
         # Show tap key input only when LT is selected
         if self.state['layer_type'] == 'LT':
             row = self.draw_tap_key_input(row, col)
-            row = self.draw_hold_delay(row, col)
+            row = self.draw_release_order(row, col)
         elif self.state['layer_type'] == 'TO' and self.state['layer'] is not None:
             row = self.draw_return_warning(row, col, self.state['layer'])
 
@@ -199,7 +193,7 @@ class LayerSectionView(BaseView):
 
     def reset_values(self) -> None:
         self.state: dict[str, Any] = {'layer': None, 'layer_type': None, 'tap_key': None}
-        self.hold_delay = Slider(MAX_HOLD_DELAY_MS, step=10)
+        self.release_order = False
         self.recorder.reset()
 
     def set_values(self, current_key: list[str]) -> None:
@@ -207,7 +201,7 @@ class LayerSectionView(BaseView):
         layer, key = current_key[0].split(':')
         layer_type = YAML_Config().key_type(layer, key).split('|')[1]
         layer_data = YAML_Config().key_overriddes(layer, key)[1]
-        self.hold_delay.value = YAML_Config().get_hold_delay(layer, key)
+        self.release_order = YAML_Config().get_release_order(layer, key)
         self.state['layer_type'] = layer_type
         # The layer number, or None if the file has something else there
         self.state['layer'] = layer_target('layer|' + layer_type, layer_data)

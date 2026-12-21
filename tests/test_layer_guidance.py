@@ -6,7 +6,6 @@ import pytest
 
 import src.panels.global_vars as g
 from src.components import tooltip
-from src.components.slider import Slider
 from src.config import config
 from src.logic.layer_guidance import has_return_path
 from src.logic.yaml_config import YAML_Config
@@ -46,9 +45,9 @@ def test_layer_tips_distinguish_original_and_custom_taps() -> None:
         assert 'original key' in key_tip(mode, 1, False, False, source=0)
         assert 'original key' not in key_tip(mode, '1|escape', False, False, source=0)
     assert 'next key' in key_tip('layer|LT', '1|left_shift', False, False, source=0)
-    delayed = key_tip('layer|LT', 1, False, False, source=0, hold_delay=200)
-    assert '200 ms' in delayed and 'original key' in delayed
-    assert "layer's MO and LT keys" in delayed
+    tip = key_tip('layer|LT', 1, False, False, source=0, release_order=True)
+    assert 'Release LT first' in tip and 'original key' in tip
+    assert 'third key' in tip
     assert 'higher' in key_tip('layer|MO', 0, False, False, source=1)
     assert 'purple = Command' in key_tip('single', 'left_command + j', False, False, 0)
     tip = key_tip('layer|MO', 3, True, True, source=0)
@@ -87,34 +86,26 @@ def test_tooltip_stays_clear_and_expires(
     drawing.box.assert_called_once()
 
 
-def test_hold_slider_drag_requires_an_unblocked_click(
+def test_release_order_toggle_requires_an_unblocked_click(
     drawing: Mock, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    mouse = SimpleNamespace(x=120, y=10)
-    monkeypatch.setattr(ray, 'get_mouse_position', lambda: mouse)
-    monkeypatch.setattr(ray, 'draw_circle', drawing.circle)
+    monkeypatch.setattr(g, 'panel_registry', [])
+    monkeypatch.setattr(ray, 'get_mouse_position', lambda: SimpleNamespace(x=10, y=8))
     monkeypatch.setattr(ray, 'is_mouse_button_pressed', lambda button: True)
-    monkeypatch.setattr(ray, 'is_mouse_button_down', lambda button: True)
     monkeypatch.setattr(ClickHandler, 'stack', [])
-    slider = Slider(500, 10)
-    slider.draw(0, 0, 240, 24)
+    editor = LayerSectionView(['0:a'], lambda: None)
+    editor.draw_release_order(0, 0)
     ClickHandler.block_underlay()
     handle_clicks()
-    slider.draw(0, 0, 240, 24)
-    assert slider.value == 0
+    assert not editor.release_order
+    editor.draw_release_order(0, 0)
     handle_clicks()
-    assert slider.value == 250
-    mouse.x = 400
-    slider.draw(0, 0, 240, 24)
-    assert slider.value == 500
-    mouse.x = -10
-    slider.draw(0, 0, 240, 24)
-    assert slider.value == 0
-    monkeypatch.setattr(ray, 'is_mouse_button_down', lambda button: False)
-    slider.draw(0, 0, 240, 24)
-    mouse.x = 300
-    slider.draw(0, 0, 240, 24)
-    assert slider.value == 0
+    assert editor.release_order
+    editor.draw_release_order(0, 0)
+    labels = ' '.join(call.args[0] for call in drawing.text.call_args_list)
+    assert 'Release order: On' in labels and 'third key' in labels
+    handle_clicks()
+    assert not editor.release_order
 
 
 def test_new_layer_warning_and_wrapping(

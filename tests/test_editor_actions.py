@@ -137,37 +137,52 @@ def test_discard_applies_existing_binding_not_draft(editor: ContentPanel) -> Non
     assert YAML_Config().key_overriddes(0, 'j') == ('single', 'b')
 
 
-def test_hold_delay_is_a_per_key_draft_and_round_trips(editor: ContentPanel) -> None:
+def test_release_order_is_a_per_key_draft_and_round_trips(editor: ContentPanel) -> None:
     keyboard = YAML_Config()
     keyboard.save(0, 'j', 'layer|LT', '1|left_shift')
     keyboard.save(0, 'spacebar', 'layer|LT', 1)
     edit(editor)
     layer = editor.edit_view.sections['Layer']
-    assert layer.hold_delay.value == 0
-    layer.hold_delay.value = 180
+    assert not layer.release_order
+    layer.toggle_release_order()
     assert editor.edit_view.changed_tabs() == ['Layer']
     editor.request_merge()
     choose(editor, 'Save & Merge')
     saved = yaml.safe_load(Path(keyboard.path).read_text())['layers'][0]
-    assert saved['j'] == {'type': 'layer|LT', 'data': '1|left_shift', 'hold_delay': 180}
-    assert 'hold_delay' not in saved['spacebar']
-    assert rules()[0]['manipulators'][0]['parameters'][
-        'basic.to_if_held_down_threshold_milliseconds'] == 180
+    assert saved['j'] == {
+        'type': 'layer|LT', 'data': '1|left_shift', 'release_order': True,
+    }
+    assert 'release_order' not in saved['spacebar']
+    assert any('to_if_other_key_pressed' in m for m in rules()[0]['manipulators'])
 
     edit(editor, '0:spacebar')
-    assert layer.hold_delay.value == 0
+    assert not layer.release_order
     edit(editor)
-    assert layer.hold_delay.value == 180
+    assert layer.release_order
     assert not editor.edit_view.changed_tabs()
-    layer.hold_delay.value = 0
+    layer.toggle_release_order()
     layer.submit()
-    assert 'hold_delay' not in keyboard.data['layers'][0]['j']
+    assert 'release_order' not in keyboard.data['layers'][0]['j']
     keyboard.restore('undo')
-    assert keyboard.get_hold_delay(0, 'j') == 180
+    assert keyboard.get_release_order(0, 'j')
     edit(editor)
     layer.click_layer_type_callback('MO')
     layer.submit()
     assert keyboard.data['layers'][0]['j'] == {'type': 'layer|MO', 'data': 1}
+
+
+def test_old_delay_only_migrates_when_confirmed(editor: ContentPanel) -> None:
+    keyboard = YAML_Config()
+    keyboard.save(0, 'j', 'layer|LT', 1)
+    keyboard.data['layers'][0]['j']['hold_delay'] = 80
+    edit(editor)
+    layer = editor.edit_view.sections['Layer']
+    assert layer.release_order and not editor.edit_view.changed_tabs()
+    assert keyboard.data['layers'][0]['j']['hold_delay'] == 80
+    layer.submit()
+    assert keyboard.data['layers'][0]['j'] == {
+        'type': 'layer|LT', 'data': 1, 'release_order': True,
+    }
 
 
 def test_incomplete_hidden_draft_cannot_be_confirmed(editor: ContentPanel) -> None:
