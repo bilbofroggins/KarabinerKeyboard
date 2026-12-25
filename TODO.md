@@ -1,3 +1,14 @@
+## Resume the standalone remapper (replace Karabiner-Elements)
+
+- Local branch `standalone-engine` (checkpoint `96c676b`), not the old
+  `standalone-remapper` research branch. From `main`, read the handoff with
+  `git show standalone-engine:agent/README.md` and find the checkout with
+  `git worktree list`.
+- Virtual output worked in ordinary and secure test fields. **Paused before
+  the foreground arrow test.** Review the watchdog and get fresh approval
+  before signing or running it. The engine still needs `main`'s release-order
+  layer taps (`3165549`) before testing a current keymap.
+
 ## From the code review (2026-12-12)
 
 Most urgent first. Line numbers are as of commit e68b902.
